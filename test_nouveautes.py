@@ -414,3 +414,20 @@ def test_objet_lourd_uniquement_a_la_maladiere(session):
     refuse = client.post("/reservations", json={**corps, "lieu_id": lieu1.id}, headers=uh)
     assert refuse.status_code == 400 and "Maladière" in refuse.json()["detail"]
     assert client.post("/reservations", json={**corps, "lieu_id": 2}, headers=uh).status_code == 200
+
+
+def test_evenement_heure_de_fin(session):
+    _base(session)
+    ah = _login("admin@test.com", "admin")
+    debut = "2030-12-18T16:00:00"
+    r = client.post("/admin/evenements", json={"titre": "Atelier", "date_debut": debut, "date_fin": "2030-12-18T18:00:00"}, headers=ah)
+    assert r.status_code == 200 and r.json()["date_fin"] == "2030-12-18T18:00:00"
+    # fin avant le début : refusé
+    assert client.post("/admin/evenements", json={"titre": "X", "date_debut": debut, "date_fin": "2030-12-18T15:00:00"}, headers=ah).status_code == 400
+    # sans heure de fin : accepté, champ vide
+    sans = client.post("/admin/evenements", json={"titre": "Sans fin", "date_debut": debut}, headers=ah).json()
+    assert sans["date_fin"] is None
+    # modification de la fin, visible dans la liste publique
+    assert client.put(f"/admin/evenements/{sans['id']}", json={"date_fin": "2030-12-18T17:30:00"}, headers=ah).json()["date_fin"] == "2030-12-18T17:30:00"
+    publics = {e["titre"]: e for e in client.get("/evenements").json()}
+    assert publics["Sans fin"]["date_fin"] == "2030-12-18T17:30:00"

@@ -170,6 +170,7 @@ class Evenement(SQLModel, table=True):
     description: Optional[str] = None
     adresse: Optional[str] = None
     date_debut: datetime
+    date_fin: Optional[datetime] = None  # heure de fin (même jour en général), optionnelle
     image: Optional[str] = None
     url_yapla: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)

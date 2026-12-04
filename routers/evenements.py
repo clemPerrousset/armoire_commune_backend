@@ -26,6 +26,7 @@ class EvenementIn(BaseModel):
     description: Optional[str] = None
     adresse: Optional[str] = None
     date_debut: datetime
+    date_fin: Optional[datetime] = None
     url_yapla: Optional[str] = None
 
 
@@ -34,6 +35,7 @@ class EvenementUpdate(BaseModel):
     description: Optional[str] = None
     adresse: Optional[str] = None
     date_debut: Optional[datetime] = None
+    date_fin: Optional[datetime] = None
     url_yapla: Optional[str] = None
 
 
@@ -43,6 +45,7 @@ class EvenementRead(BaseModel):
     description: Optional[str] = None
     adresse: Optional[str] = None
     date_debut: datetime
+    date_fin: Optional[datetime] = None
     image: Optional[str] = None
     url_yapla: Optional[str] = None
     inscrit: bool = False  # l'utilisateur connecté a déclaré son inscription
@@ -69,7 +72,7 @@ def _naive(dt: datetime) -> datetime:
 def _read(ev: Evenement, inscrit: bool = False) -> EvenementRead:
     return EvenementRead(
         id=ev.id, titre=ev.titre, description=ev.description, adresse=ev.adresse,
-        date_debut=ev.date_debut, image=ev.image, url_yapla=ev.url_yapla, inscrit=inscrit,
+        date_debut=ev.date_debut, date_fin=ev.date_fin, image=ev.image, url_yapla=ev.url_yapla, inscrit=inscrit,
     )
 
 
@@ -184,7 +187,10 @@ def create_evenement(
     ev = Evenement(
         titre=body.titre.strip(), description=body.description, adresse=body.adresse,
         date_debut=_naive(body.date_debut), url_yapla=body.url_yapla,
+        date_fin=_naive(body.date_fin) if body.date_fin else None,
     )
+    if ev.date_fin and ev.date_fin <= ev.date_debut:
+        raise HTTPException(status_code=400, detail="La fin doit être après le début")
     session.add(ev)
     session.commit()
     session.refresh(ev)
@@ -204,7 +210,9 @@ def update_evenement(
             continue
         if key == "date_debut" and value is None:
             continue
-        setattr(ev, key, _naive(value) if key == "date_debut" else value)
+        setattr(ev, key, _naive(value) if key in ("date_debut", "date_fin") and value else value)
+    if ev.date_fin and ev.date_fin <= ev.date_debut:
+        raise HTTPException(status_code=400, detail="La fin doit être après le début")
     session.add(ev)
     session.commit()
     session.refresh(ev)
