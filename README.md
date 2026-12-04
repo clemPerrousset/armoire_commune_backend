@@ -286,6 +286,24 @@ curl -X POST "http://127.0.0.1:8000/admin/users/super-list-admins" \
 
 Chaque adhérent démarre avec **60 crédits** (1 crédit = 1 semaine ; 0 pour « Ateliers / Soutien »). Au déploiement, une migration unique (`credits_60_v1`, voir `migrate.py`) remet tous les comptes existants à 60.
 
+**Sans token admin, comme `super-promote`** (mot de passe `superUserPassword` dans le corps, membre identifié par e-mail) :
+
+```bash
+# Chercher un membre (nom, prénom ou email ; "q" optionnel)
+curl -X POST "http://127.0.0.1:8000/admin/users/super-search" -H "Content-Type: application/json" \
+  -d '{"password":"SUPER_USER_PASSWORD","q":"dupont"}'
+
+# Ajouter / retirer / remettre à 60 (ou à `montant`) les crédits
+curl -X POST "http://127.0.0.1:8000/admin/users/super-credits" -H "Content-Type: application/json" \
+  -d '{"password":"SUPER_USER_PASSWORD","email":"membre@mail.fr","operation":"ajouter","montant":5}'
+curl -X POST "http://127.0.0.1:8000/admin/users/super-credits" -H "Content-Type: application/json" \
+  -d '{"password":"SUPER_USER_PASSWORD","email":"membre@mail.fr","operation":"retirer","montant":3}'
+curl -X POST "http://127.0.0.1:8000/admin/users/super-credits" -H "Content-Type: application/json" \
+  -d '{"password":"SUPER_USER_PASSWORD","email":"membre@mail.fr","operation":"reset"}'
+```
+
+Variante avec token d'un compte admin :
+
 ```bash
 # Chercher un membre (nom, prénom ou email)
 curl "http://127.0.0.1:8000/admin/users?q=dupont" -H "Authorization: Bearer TOKEN_ADMIN"

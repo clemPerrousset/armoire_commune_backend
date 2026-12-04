@@ -146,6 +146,26 @@ def test_credits_admin(session):
     assert [u["email"] for u in client.get("/admin/users?q=durand", headers=ah).json()] == ["alice@test.com"]
 
 
+def test_credits_et_recherche_super_password(session, monkeypatch):
+    monkeypatch.setenv("superUserPassword", "secret123")
+    _, user, _, _ = _base(session)
+    ok = {"password": "secret123", "email": "alice@test.com"}
+    url = "/admin/users/super-credits"
+    assert client.post(url, json={**ok, "operation": "ajouter", "montant": 5}).json()["credits"] == 65
+    assert client.post(url, json={**ok, "operation": "retirer", "montant": 100}).json()["credits"] == 0
+    assert client.post(url, json={**ok, "operation": "reset"}).json()["credits"] == 60
+    assert client.post(url, json={**ok, "operation": "retirer"}).status_code == 400
+    assert client.post(url, json={**ok, "operation": "x"}).status_code == 400
+    assert client.post(url, json={**ok, "email": "inconnu@test.com", "operation": "reset"}).status_code == 404
+    assert client.post(url, json={**ok, "password": "mauvais", "operation": "reset"}).status_code == 401
+
+    found = client.post("/admin/users/super-search", json={"password": "secret123", "q": "durand"}).json()
+    assert [u["email"] for u in found] == ["alice@test.com"]
+    assert client.post("/admin/users/super-search", json={"password": "mauvais"}).status_code == 401
+    monkeypatch.delenv("superUserPassword")
+    assert client.post("/admin/users/super-search", json={"password": ""}).status_code == 401
+
+
 # --- réservations : emprunteur visible, PDF ---
 
 def test_admin_voit_l_emprunteur_et_le_pdf_par_lieu(session):

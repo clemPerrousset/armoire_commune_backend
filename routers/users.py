@@ -385,6 +385,65 @@ def list_users_admin(
     return users
 
 
+class SuperSearchRequest(BaseModel):
+    password: str
+    q: Optional[str] = None
+
+
+class SuperCreditsRequest(BaseModel):
+    password: str
+    email: str
+    operation: str                 # "ajouter" | "retirer" | "reset"
+    montant: Optional[int] = None
+
+
+def _check_super_password(password: str) -> None:
+    super_password = os.getenv("superUserPassword")
+    if not super_password or not hmac.compare_digest(password.encode(), super_password.encode()):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
+
+
+def _apply_credits(user: User, operation: str, montant: Optional[int]) -> None:
+    op = operation.lower()
+    if op in ("ajouter", "retirer"):
+        if montant is None or montant <= 0:
+            raise HTTPException(status_code=400, detail="montant (> 0) requis")
+        user.credits = user.credits + montant if op == "ajouter" else max(0, user.credits - montant)
+    elif op == "reset":
+        valeur = CREDITS_INITIAUX if montant is None else montant
+        if valeur < 0:
+            raise HTTPException(status_code=400, detail="montant invalide")
+        user.credits = valeur
+        user.credits_reset_date = datetime.utcnow()
+    else:
+        raise HTTPException(status_code=400, detail="operation doit être ajouter, retirer ou reset")
+
+
+@router.post("/admin/users/super-search", response_model=List[UserRead])
+def search_users_super(request: SuperSearchRequest, session: Session = Depends(get_session)):
+    """Recherche de membres (nom, prénom ou e-mail), protégée par le mot de passe super-utilisateur."""
+    _check_super_password(request.password)
+    users = session.exec(select(User).order_by(User.nom, User.prenom)).all()
+    if request.q:
+        needle = request.q.strip().lower()
+        users = [u for u in users if needle in f"{u.prenom} {u.nom} {u.email}".lower()]
+    return users
+
+
+@router.post("/admin/users/super-credits", response_model=UserRead)
+def update_credits_super(request: SuperCreditsRequest, session: Session = Depends(get_session)):
+    """Ajoute, retire ou remet à 60 les crédits d'un membre (identifié par e-mail), sans token admin."""
+    _check_super_password(request.password)
+    user = session.exec(select(User).where(User.email == request.email)).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    _apply_credits(user, request.operation, request.montant)
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    return user
+
+
 @router.post("/admin/users/{user_id}/credits", response_model=UserRead)
 def update_user_credits(
     user_id: int,
