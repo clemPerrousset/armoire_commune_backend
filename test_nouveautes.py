@@ -251,3 +251,36 @@ def test_script_exige_nom_et_prenom():
     assert mod.parse_lines(["Nouvelle adhésion validée :", "a@b.fr"])[0] is None
     info, err = mod.parse_lines(["Nouvelle adhésion validée :", "a@b.fr", "0612345678"])
     assert info is None and err
+
+
+def test_archivage_reservation_terminee(session):
+    from models import Reservation
+    _, _, lieu, objet = _base(session)
+    ah, uh = _login("admin@test.com", "admin"), _login("alice@test.com", "user")
+    rid = client.post("/reservations", headers=uh, json={
+        "objet_id": objet.id, "lieu_id": lieu.id, "date_debut": "2030-01-03T10:00:00", "nb_semaines": 1}).json()["id"]
+
+    # Pas terminée : refus
+    assert client.post(f"/admin/reservations/{rid}/archiver", headers=ah).status_code == 400
+    # Réservé aux admins, 404 si inconnue
+    assert client.post(f"/admin/reservations/{rid}/archiver", headers=uh).status_code == 403
+    assert client.post("/admin/reservations/9999/archiver", headers=ah).status_code == 404
+
+    res = session.get(Reservation, rid)
+    res.status = "terminee"
+    session.add(res)
+    session.commit()
+
+    assert client.post(f"/admin/reservations/{rid}/archiver", headers=ah).json()["archivee"] is True
+    # Masquée de la gestion, visible dans les archives, conservée en base et côté adhérent
+    assert client.get("/admin/reservations", headers=ah).json() == []
+    arch = client.get("/admin/reservations/archivees", headers=ah).json()
+    assert [a["id"] for a in arch] == [rid] and arch[0]["user"]["email"] == "alice@test.com"
+    assert client.get("/admin/reservations/archivees", headers=uh).status_code == 403
+    assert session.get(Reservation, rid) is not None
+    assert [r["id"] for r in client.get("/reservations/historique", headers=uh).json()] == [rid]
+
+    # Désarchivage
+    assert client.post(f"/admin/reservations/{rid}/desarchiver", headers=ah).json()["archivee"] is False
+    assert len(client.get("/admin/reservations", headers=ah).json()) == 1
+    assert client.get("/admin/reservations/archivees", headers=ah).json() == []

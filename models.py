@@ -132,6 +132,8 @@ class Reservation(SQLModel, table=True):
     date_fin: datetime
     status: str = "en_preparation"
     nb_semaines: int = Field(default=1)
+    # Archivée par un admin (réservation terminée) : masquée de la gestion, conservée en base
+    archivee: bool = Field(default=False)
 
     user_id: Optional[int] = Field(default=None, foreign_key="user.id")
     user: Optional[User] = Relationship()

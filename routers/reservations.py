@@ -61,6 +61,7 @@ class ReservationRead(BaseModel):
 class AdminReservationRead(ReservationRead):
     """Réservation vue par l'admin : avec l'emprunteur, pour pouvoir le contacter."""
     user: Optional[UserBrief] = None
+    archivee: bool = False
 
 
 # --- Helpers ---
@@ -272,10 +273,59 @@ def list_all_reservations(
     session: Session = Depends(get_session),
     admin: User = Depends(get_current_admin)
 ):
-    query = select(Reservation)
+    # Les réservations archivées n'apparaissent plus dans la gestion (voir /admin/reservations/archivees)
+    query = select(Reservation).where(Reservation.archivee == False)  # noqa: E712
     if status:
         query = query.where(Reservation.status == status)
     return session.exec(query).all()
+
+
+@router.get("/admin/reservations/archivees", response_model=List[AdminReservationRead])
+def list_archived_reservations(
+    session: Session = Depends(get_session),
+    admin: User = Depends(get_current_admin)
+):
+    """Réservations archivées (conservées en base), les plus récentes d'abord."""
+    return session.exec(
+        select(Reservation).where(Reservation.archivee == True)  # noqa: E712
+        .order_by(Reservation.date_fin.desc())
+    ).all()
+
+
+@router.post("/admin/reservations/{reservation_id}/archiver", response_model=AdminReservationRead)
+def archiver_reservation(
+    reservation_id: int,
+    session: Session = Depends(get_session),
+    admin: User = Depends(get_current_admin)
+):
+    """Archive une réservation terminée : elle disparaît de la gestion mais reste en base."""
+    res = session.get(Reservation, reservation_id)
+    if not res:
+        raise HTTPException(status_code=404, detail="Réservation introuvable")
+    if res.status != "terminee":
+        raise HTTPException(status_code=400, detail="Seules les réservations terminées peuvent être archivées")
+    res.archivee = True
+    session.add(res)
+    session.commit()
+    session.refresh(res)
+    return res
+
+
+@router.post("/admin/reservations/{reservation_id}/desarchiver", response_model=AdminReservationRead)
+def desarchiver_reservation(
+    reservation_id: int,
+    session: Session = Depends(get_session),
+    admin: User = Depends(get_current_admin)
+):
+    """Remet une réservation archivée dans la gestion."""
+    res = session.get(Reservation, reservation_id)
+    if not res:
+        raise HTTPException(status_code=404, detail="Réservation introuvable")
+    res.archivee = False
+    session.add(res)
+    session.commit()
+    session.refresh(res)
+    return res
 
 
 @router.get("/admin/reservations/retraits.pdf")
