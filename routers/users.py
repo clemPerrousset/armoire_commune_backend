@@ -8,7 +8,7 @@ import os
 
 from database import get_session
 import hmac
-from models import User, Objet, UserObjetFavorisLink, UserObjetHistoriqueLink, Lieu, UserLieuLink, Notification
+from models import Reservation, EvenementInscription, User, Objet, UserObjetFavorisLink, UserObjetHistoriqueLink, Lieu, UserLieuLink, Notification
 from routers.objets import ObjetRead, objet_to_read
 from datetime import datetime
 from membership import credits_for, parse_type_adhesion, generate_temp_password, CREDITS_INITIAUX
@@ -527,6 +527,36 @@ def update_user_super(request: SuperUpdateRequest, response: Response, session: 
     session.commit()
     session.refresh(user)
     return _user_read(user)
+
+
+class SuperDeleteRequest(BaseModel):
+    password: str
+    email: str
+    force: bool = False   # supprime même s'il a une réservation en cours
+
+
+@router.post("/admin/users/super-delete")
+def delete_user_super(request: SuperDeleteRequest, session: Session = Depends(get_session)):
+    """Supprime un membre (identifié par e-mail), protégé par le mot de passe super-utilisateur.
+    Ses favoris, historique, lieux, notifications et inscriptions sont supprimés ; ses réservations
+    terminées/annulées sont conservées sans nom. Refusé (409) s'il a une réservation en cours, sauf force=true."""
+    _check_super_password(request.password)
+    user = session.exec(select(User).where(User.email == request.email.strip().lower())).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    reservations = session.exec(select(Reservation).where(Reservation.user_id == user.id)).all()
+    en_cours = [r for r in reservations if r.status not in ("terminee", "annulee")]
+    if en_cours and not request.force:
+        raise HTTPException(status_code=409, detail=f"{len(en_cours)} réservation(s) en cours (force=true pour supprimer quand même)")
+    for r in reservations:
+        r.user_id = None
+        session.add(r)
+    for model in (UserObjetFavorisLink, UserObjetHistoriqueLink, UserLieuLink, Notification, EvenementInscription):
+        for row in session.exec(select(model).where(model.user_id == user.id)).all():
+            session.delete(row)
+    session.delete(user)
+    session.commit()
+    return {"status": "deleted", "email": request.email.strip().lower()}
 
 
 @router.post("/admin/users/{user_id}/credits", response_model=UserRead)

@@ -302,6 +302,12 @@ curl -X POST "http://127.0.0.1:8000/admin/users/super-credits" -H "Content-Type:
   -d '{"password":"SUPER_USER_PASSWORD","email":"membre@mail.fr","operation":"reset"}'
 ```
 
+**Supprimer un membre** (`super-delete`) : favoris, historique, notifications et inscriptions sont effacés ; ses réservations terminées/annulées restent, sans nom. Refusé (409) s'il a une réservation en cours, sauf `"force": true`.
+
+```bash
+curl -X POST "http://127.0.0.1:8000/admin/users/super-delete" -H "Content-Type: application/json"   -d '{"password":"SUPER_USER_PASSWORD","email":"membre@mail.fr"}'
+```
+
 **Mettre à jour (ou créer) la fiche d'un membre** (`super-update`) : seuls les champs fournis changent ; si l'e-mail n'existe pas et que `prenom` + `nom` sont fournis, le membre est **créé** (réponse 201, mot de passe temporaire `prénomJJMM` en minuscules sans accent ni tiret, type standard par défaut). Utile pour traiter un tableau de membres en boucle (ou le donner à un agent).
 
 ```bash

@@ -379,3 +379,15 @@ def test_mot_de_passe_aleatoire_et_mail_de_bienvenue():
     msg = _script().welcome_message("contact@larmoirecommune.fr", "L'Armoire Commune", info, "Abc23xyz")
     body = msg.get_content()
     assert msg["To"] == "quentin.lepere@sfr.fr" and "Abc23xyz" in body and "quentin.lepere@sfr.fr" in body
+
+
+def test_super_delete(session, monkeypatch):
+    monkeypatch.setenv("superUserPassword", "secret123")
+    _base(session)
+    url = "/admin/users/super-delete"
+    ok = {"password": "secret123", "email": "alice@test.com"}
+    assert client.post(url, json={**ok, "password": "x"}).status_code == 401
+    assert client.post(url, json={**ok, "email": "nobody@test.com"}).status_code == 404
+    assert client.post(url, json=ok).json() == {"status": "deleted", "email": "alice@test.com"}
+    assert session.exec(select(User).where(User.email == "alice@test.com")).first() is None
+    assert client.post(url, json=ok).status_code == 404
