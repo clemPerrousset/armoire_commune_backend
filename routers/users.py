@@ -10,9 +10,10 @@ from database import get_session
 import hmac
 from models import Reservation, EvenementInscription, User, Objet, UserObjetFavorisLink, UserObjetHistoriqueLink, Lieu, UserLieuLink, Notification
 from routers.objets import ObjetRead, objet_to_read
+from stats_service import economies
 from datetime import datetime
-from membership import credits_for, parse_type_adhesion, generate_temp_password, CREDITS_INITIAUX
-from auth import get_password_hash, create_access_token, verify_password, get_current_admin, get_current_user, ACCESS_TOKEN_EXPIRE_MINUTES
+from membership import credits_for, parse_type_adhesion, generate_temp_password, CREDITS_INITIAUX, ADHESION_EUR
+from auth import check_super_password, get_password_hash, create_access_token, verify_password, get_current_admin, get_current_user, ACCESS_TOKEN_EXPIRE_MINUTES
 
 router = APIRouter()
 
@@ -125,6 +126,38 @@ def read_users_me(current_user: User = Depends(get_current_user)):
     data = UserRead.model_validate(current_user)
     data.has_default_password = current_user.password_temporaire or verify_password(DEFAULT_PASSWORD, current_user.password_hash)
     return data
+
+class BilanRead(BaseModel):
+    prix_economise_brut: float
+    adhesion_eur: float = ADHESION_EUR
+    prix_economise: float            # brut - adhésion, jamais négatif
+    co2_economise_kg: float
+    nb_objets: int                   # objets distincts empruntés (et rendus) par ce membre
+    nb_objets_sans_estimation: int   # comptés 0 faute de prix_neuf ou co2_kg
+
+
+@router.get("/users/me/bilan", response_model=BilanRead)
+def read_my_bilan(session: Session = Depends(get_session), current_user: User = Depends(get_current_user)):
+    """Bilan du membre : prix neuf et CO2 évités grâce à ses emprunts terminés. Un objet compte une seule
+    fois, même emprunté plusieurs fois par ce membre ; l'adhésion (30 €) est déduite du prix, plancher 0."""
+    objet_ids = {
+        oid for oid in session.exec(
+            select(Reservation.objet_id).where(
+                Reservation.user_id == current_user.id, Reservation.status == "terminee",
+            )
+        ).all() if oid is not None
+    }
+    objets = session.exec(select(Objet).where(Objet.id.in_(objet_ids))).all() if objet_ids else []
+    eco = economies(objets)
+    return BilanRead(
+        prix_economise_brut=eco["prix"],
+        adhesion_eur=ADHESION_EUR,
+        prix_economise=round(max(0.0, eco["prix"] - ADHESION_EUR), 2),
+        co2_economise_kg=eco["co2"],
+        nb_objets=len(objets),
+        nb_objets_sans_estimation=eco["sans_estimation"],
+    )
+
 
 @router.put("/users/me/password")
 def change_password(
@@ -409,10 +442,8 @@ class SuperCreditsRequest(BaseModel):
     montant: Optional[int] = None
 
 
-def _check_super_password(password: str) -> None:
-    super_password = os.getenv("superUserPassword")
-    if not super_password or not hmac.compare_digest(password.encode(), super_password.encode()):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
+# Défini dans auth.py (partagé avec les endpoints super-* des objets, sans import circulaire)
+_check_super_password = check_super_password
 
 
 def _apply_credits(user: User, operation: str, montant: Optional[int]) -> None:

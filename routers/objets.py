@@ -1,5 +1,7 @@
 import io
+import math
 import os
+import unicodedata
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Query, HTTPException, UploadFile, File
 from sqlmodel import Session, select, SQLModel
@@ -14,7 +16,7 @@ from models import (
     STATUTS_BLOQUANTS, STATUT_SUIVANT
 )
 import booking
-from auth import get_current_admin, get_current_user_optional, get_current_point_relais, get_current_user
+from auth import check_super_password, get_current_admin, get_current_user_optional, get_current_point_relais, get_current_user
 
 IMAGE_DIR = "/data/images"
 MAX_SIZE = (1200, 1200)  # assez grand pour l'affichage plein écran
@@ -34,6 +36,8 @@ class ObjetCreate(SQLModel):
     disponibilite_globale: bool = True
     stockage: Optional[str] = None
     objet_lourd: bool = False  # TODO(temporaire) : voir Objet.objet_lourd
+    prix_neuf: Optional[float] = None     # € TTC d'achat neuf (>= 0)
+    co2_kg: Optional[float] = None        # kg CO2e de fabrication évités (>= 0)
 
 
 class ObjetUpdate(SQLModel):
@@ -44,6 +48,8 @@ class ObjetUpdate(SQLModel):
     consommable_ids: Optional[List[int]] = None
     stockage: Optional[str] = None
     objet_lourd: Optional[bool] = None
+    prix_neuf: Optional[float] = None     # null = effacer
+    co2_kg: Optional[float] = None
 
 
 class TagOut(BaseModel):
@@ -75,6 +81,10 @@ class ObjetRead(BaseModel):
     tags: List[TagOut] = []
     consommables: List[ConsommableOut] = []
     stockage: Optional[str] = None  # renseigné uniquement pour les admins
+    # Bilan : visibles de tous (« estime » = estimation approximative, « manuel » = saisi par un admin)
+    prix_neuf: Optional[float] = None
+    co2_kg: Optional[float] = None
+    estimation_source: Optional[str] = None
 
 
 def objet_to_read(obj: Objet, is_admin: bool = False) -> ObjetRead:
@@ -102,7 +112,16 @@ def objet_to_read(obj: Objet, is_admin: bool = False) -> ObjetRead:
             for c in obj.consommables
         ],
         stockage=obj.stockage if is_admin else None,
+        prix_neuf=obj.prix_neuf,
+        co2_kg=obj.co2_kg,
+        estimation_source=obj.estimation_source,
     )
+
+
+def _check_montant(nom: str, valeur: Optional[float]) -> None:
+    """prix_neuf / co2_kg : nombre fini et positif ou nul (None = non fourni)."""
+    if valeur is not None and (not math.isfinite(valeur) or valeur < 0):
+        raise HTTPException(status_code=400, detail=f"{nom} doit être un nombre >= 0")
 
 
 def _apply_tags(session: Session, obj: Objet, tag_ids: List[int]):
@@ -201,8 +220,12 @@ def create_objet(
     session: Session = Depends(get_session),
     admin: User = Depends(get_current_admin)
 ):
+    _check_montant("prix_neuf", objet_in.prix_neuf)
+    _check_montant("co2_kg", objet_in.co2_kg)
     objet_data = objet_in.model_dump(exclude={"consommable_ids", "tag_ids", "tag_id"})
     db_objet = Objet(**objet_data)
+    if objet_in.prix_neuf is not None or objet_in.co2_kg is not None:
+        db_objet.estimation_source = "manuel"
     session.add(db_objet)
     session.commit()
     session.refresh(db_objet)
@@ -228,9 +251,13 @@ def update_objet(
         raise HTTPException(status_code=404, detail="Objet not found")
 
     fields = objet_in.model_dump(exclude_unset=True)
-    for key in ("nom", "description", "stockage", "objet_lourd"):
+    _check_montant("prix_neuf", fields.get("prix_neuf"))
+    _check_montant("co2_kg", fields.get("co2_kg"))
+    for key in ("nom", "description", "stockage", "objet_lourd", "prix_neuf", "co2_kg"):
         if key in fields:
             setattr(obj, key, fields[key])
+    if fields.get("prix_neuf") is not None or fields.get("co2_kg") is not None:
+        obj.estimation_source = "manuel"
     session.add(obj)
 
     if objet_in.tag_ids is not None:
@@ -305,6 +332,104 @@ def get_objet(
         session.commit()
 
     return objet_to_read(obj, is_admin=bool(current_user and current_user.is_admin))
+
+
+# --- Prix neuf / CO2 : endpoints « super » (mot de passe superUserPassword, sans token) ---
+
+class SuperObjetOut(BaseModel):
+    id: int
+    nom: str
+    prix_neuf: Optional[float] = None
+    co2_kg: Optional[float] = None
+    estimation_source: Optional[str] = None
+
+
+class SuperObjetSearchRequest(BaseModel):
+    password: str
+    q: Optional[str] = None
+
+
+class SuperObjetUpdateRequest(BaseModel):
+    password: str
+    # Identification : id, ou à défaut nom exact (insensible à la casse)
+    id: Optional[int] = None
+    nom: Optional[str] = None               # avec id : renomme l'objet
+    # Champs optionnels : seuls ceux envoyés (non null) sont modifiés
+    prix_neuf: Optional[float] = None       # € TTC, >= 0
+    co2_kg: Optional[float] = None          # kg CO2e, >= 0
+    estimation_source: Optional[str] = None  # « estime » / « manuel » (« manuel » par défaut si prix/co2 fournis)
+
+
+def _normaliser(texte: str) -> str:
+    """Minuscules sans accents, pour les recherches."""
+    decompose = unicodedata.normalize("NFKD", texte.casefold())
+    return "".join(c for c in decompose if not unicodedata.combining(c))
+
+
+def _super_objet_out(obj: Objet) -> SuperObjetOut:
+    return SuperObjetOut(
+        id=obj.id, nom=obj.nom, prix_neuf=obj.prix_neuf, co2_kg=obj.co2_kg,
+        estimation_source=obj.estimation_source,
+    )
+
+
+@router.post("/admin/objets/super-search", response_model=List[SuperObjetOut])
+def search_objets_super(request: SuperObjetSearchRequest, session: Session = Depends(get_session)):
+    """Liste des objets avec prix neuf / CO2 (triés par nom ; q filtre sur le nom, sans casse ni accents),
+    protégée par le mot de passe super-utilisateur."""
+    check_super_password(request.password)
+    objets = sorted(session.exec(select(Objet)).all(), key=lambda o: _normaliser(o.nom))
+    if request.q and request.q.strip():
+        needle = _normaliser(request.q.strip())
+        objets = [o for o in objets if needle in _normaliser(o.nom)]
+    return [_super_objet_out(o) for o in objets]
+
+
+@router.post("/admin/objets/super-update", response_model=SuperObjetOut)
+def update_objet_super(request: SuperObjetUpdateRequest, session: Session = Depends(get_session)):
+    """Met à jour prix neuf / CO2 d'un objet, sans token admin. Objet identifié par id, ou à défaut par nom
+    exact (insensible à la casse) : 404 si introuvable, 409 si plusieurs objets portent ce nom.
+    Seuls les champs fournis (non null) changent ; idempotent, pensé pour être appelé en boucle.
+    Si prix_neuf ou co2_kg est fourni sans estimation_source, la source passe à « manuel »."""
+    check_super_password(request.password)
+    if request.id is None and not (request.nom or "").strip():
+        raise HTTPException(status_code=400, detail="id ou nom requis pour identifier l'objet")
+    _check_montant("prix_neuf", request.prix_neuf)
+    _check_montant("co2_kg", request.co2_kg)
+    source = request.estimation_source.strip() if request.estimation_source is not None else None
+    if source == "":
+        raise HTTPException(status_code=400, detail="estimation_source ne peut pas être vide")
+
+    if request.id is not None:
+        obj = session.get(Objet, request.id)
+        if not obj:
+            raise HTTPException(status_code=404, detail="Objet not found")
+        if request.nom is not None:
+            if not request.nom.strip():
+                raise HTTPException(status_code=400, detail="nom ne peut pas être vide")
+            obj.nom = request.nom.strip()
+    else:
+        voulu = request.nom.strip().casefold()
+        trouves = [o for o in session.exec(select(Objet)).all() if o.nom.strip().casefold() == voulu]
+        if not trouves:
+            raise HTTPException(status_code=404, detail="Objet not found")
+        if len(trouves) > 1:
+            ids = ", ".join(str(o.id) for o in trouves)
+            raise HTTPException(status_code=409, detail=f"Nom ambigu : {len(trouves)} objets (ids {ids}), utiliser id")
+        obj = trouves[0]
+
+    if request.prix_neuf is not None:
+        obj.prix_neuf = request.prix_neuf
+    if request.co2_kg is not None:
+        obj.co2_kg = request.co2_kg
+    if source is not None:
+        obj.estimation_source = source
+    elif request.prix_neuf is not None or request.co2_kg is not None:
+        obj.estimation_source = "manuel"
+    session.add(obj)
+    session.commit()
+    session.refresh(obj)
+    return _super_objet_out(obj)
 
 
 # --- Admin CRUD ---

@@ -99,6 +99,11 @@ class Objet(SQLModel, table=True):
     # TODO(temporaire) : « objet lourd » = ne se retire qu'à la Maison Maladière (voir LIEU_OBJETS_LOURDS_ID).
     # Sera remplacé par un niveau d'abstraction (lieux autorisés par objet) : à retirer à ce moment-là.
     objet_lourd: bool = Field(default=False)
+    # Bilan écologique / économique : prix d'achat neuf (€ TTC) et CO2e de fabrication évité (kg)
+    # quand on emprunte l'objet au lieu de l'acheter neuf. estimation_source : « estime » ou « manuel ».
+    prix_neuf: Optional[float] = Field(default=None)
+    co2_kg: Optional[float] = Field(default=None)
+    estimation_source: Optional[str] = Field(default=None)
 
     current_lieu_id: Optional[int] = Field(default=None, foreign_key="lieu.id", ondelete="SET NULL")
     current_lieu: Optional[Lieu] = Relationship()

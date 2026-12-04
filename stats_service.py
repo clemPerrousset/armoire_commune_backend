@@ -3,23 +3,32 @@
 Périodes glissantes se terminant aujourd'hui :
   - semaine : les 7 derniers jours (courbe par jour)
   - mois    : les 30 derniers jours (courbe par jour)
+  - trimestre : les 90 derniers jours (courbe par jour)
   - annee   : les 12 derniers mois civils (courbe par mois)
+  - custom  : plage de dates choisie (debut/fin inclus) ; courbe par jour si elle dure au plus
+              92 jours, sinon par mois. Plage limitée à 5 ans.
 
 Limites assumées : une réservation n'a pas de date de création ni d'horodatage des
 changements de statut. « Réservations » est donc compté à la date de début du prêt,
 et « retours » à la date de fin prévue des prêts déjà restitués.
 """
 from collections import Counter
-from datetime import datetime, time, timedelta
-from typing import Dict, Optional
+from datetime import date, datetime, time, timedelta
+from typing import Dict, Iterable, Optional, Tuple
 
 from sqlmodel import Session, select
 
 from models import Lieu, Objet, Reservation, User, STATUTS_EN_COURS
 
-PERIODES = {"semaine": 7, "mois": 30, "annee": 365}
+PERIODES = {"semaine": 7, "mois": 30, "trimestre": 90, "annee": 365}
+PERIODE_CUSTOM = "custom"
+CUSTOM_MAX_JOURS_PAR_JOUR = 92   # au-delà, la courbe passe au mois
+CUSTOM_MAX_ANNEES = 5
 STATUTS_RENDUS = ("restitue", "en_verification", "terminee")
-LABELS_PERIODE = {"semaine": "7 derniers jours", "mois": "30 derniers jours", "annee": "12 derniers mois"}
+LABELS_PERIODE = {
+    "semaine": "7 derniers jours", "mois": "30 derniers jours",
+    "trimestre": "90 derniers jours", "annee": "12 derniers mois",
+}
 LABELS_STATUT = {
     "en_preparation": "En préparation",
     "mis_a_disposition": "Mis à disposition",
@@ -30,8 +39,51 @@ LABELS_STATUT = {
 MOIS = ["janv", "févr", "mars", "avr", "mai", "juin", "juil", "août", "sept", "oct", "nov", "déc"]
 
 
-def _buckets(period: str, now: datetime):
+def _mois_buckets(first: date, last: date):
+    """Un (année, mois) par mois civil entre deux dates incluses."""
+    keys = []
+    year, month = first.year, first.month
+    while (year, month) <= (last.year, last.month):
+        keys.append((year, month))
+        month += 1
+        if month == 13:
+            year, month = year + 1, 1
+    return [(k, f"{MOIS[k[1] - 1]} {str(k[0])[2:]}") for k in keys]
+
+
+def _plus_annees(d: date, n: int) -> date:
+    try:
+        return d.replace(year=d.year + n)
+    except ValueError:  # 29 février
+        return d.replace(year=d.year + n, day=28)
+
+
+def _check_custom(debut: Optional[date], fin: Optional[date]) -> Tuple[date, date]:
+    if debut is None or fin is None:
+        raise ValueError("debut et fin sont obligatoires pour la période custom")
+    if fin < debut:
+        raise ValueError("fin doit être postérieure ou égale à debut")
+    if fin > _plus_annees(debut, CUSTOM_MAX_ANNEES):
+        raise ValueError(f"la plage ne peut pas dépasser {CUSTOM_MAX_ANNEES} ans")
+    return debut, fin
+
+
+def _par_mois(period: str, debut: Optional[date], fin: Optional[date]) -> bool:
+    """Courbe par mois (annee, ou custom de plus de 92 jours) plutôt que par jour."""
+    if period == "annee":
+        return True
+    return period == PERIODE_CUSTOM and (fin - debut).days + 1 > CUSTOM_MAX_JOURS_PAR_JOUR
+
+
+def _buckets(period: str, now: datetime, debut: Optional[date] = None, fin: Optional[date] = None):
     """Retourne (début, fin, liste de (clé, libellé)) pour la période."""
+    if period == PERIODE_CUSTOM:
+        debut, fin = _check_custom(debut, fin)
+        start, end = datetime.combine(debut, time.min), datetime.combine(fin, time.max)
+        if _par_mois(period, debut, fin):
+            return start, end, _mois_buckets(debut, fin)
+        keys = [debut + timedelta(days=i) for i in range((fin - debut).days + 1)]
+        return start, end, [(k, k.strftime("%d/%m")) for k in keys]
     end = datetime.combine(now.date(), time.max)
     if period == "annee":
         year, month = now.year, now.month
@@ -51,15 +103,34 @@ def _buckets(period: str, now: datetime):
     return start, end, [(k, k.strftime("%d/%m")) for k in keys]
 
 
-def _key(period: str, dt: datetime):
-    return (dt.year, dt.month) if period == "annee" else dt.date()
+def _key(par_mois: bool, dt: datetime):
+    return (dt.year, dt.month) if par_mois else dt.date()
 
 
-def compute_stats(session: Session, period: str, now: Optional[datetime] = None) -> Dict:
-    if period not in PERIODES:
+def economies(objets: Iterable[Objet]) -> Dict:
+    """Totaux prix / CO2 d'une liste d'objets (un élément par couple utilisateur-objet).
+    Un objet sans prix_neuf ou sans co2_kg compte 0 pour la donnée manquante et est signalé
+    « sans estimation » : les totaux sont alors un minimum."""
+    prix = co2 = 0.0
+    sans = 0
+    for o in objets:
+        prix += o.prix_neuf or 0.0
+        co2 += o.co2_kg or 0.0
+        if o.prix_neuf is None or o.co2_kg is None:
+            sans += 1
+    return {"prix": round(prix, 2), "co2": round(co2, 2), "sans_estimation": sans}
+
+
+def compute_stats(
+    session: Session, period: str, now: Optional[datetime] = None,
+    debut: Optional[date] = None, fin: Optional[date] = None,
+) -> Dict:
+    """debut / fin (dates incluses) ne servent qu'à la période « custom » et y sont obligatoires."""
+    if period not in PERIODES and period != PERIODE_CUSTOM:
         raise ValueError(f"période inconnue : {period}")
     now = now or datetime.now()
-    start, end, buckets = _buckets(period, now)
+    start, end, buckets = _buckets(period, now, debut, fin)
+    par_mois = _par_mois(period, start.date(), end.date())
 
     reservations = session.exec(select(Reservation)).all()
     users = session.exec(select(User)).all()
@@ -114,6 +185,10 @@ def compute_stats(session: Session, period: str, now: Optional[datetime] = None)
     lieux_by_id = {l.id: l.nom for l in lieux}
     par_lieu = Counter(lieux_by_id.get(r.lieu_id, "Non précisé") for r in debutees)
 
+    # Économies : une seule fois par couple (utilisateur, objet), annulées exclues, sans déduire l'adhésion
+    couples = {(r.user_id, r.objet_id) for r in debutees if r.objet_id in objets_by_id}
+    eco = economies(objets_by_id[oid] for _, oid in couples)
+
     activite = {
         "reservations": len(debutees),
         "semaines_reservees": sum(r.nb_semaines for r in debutees),
@@ -124,14 +199,17 @@ def compute_stats(session: Session, period: str, now: Optional[datetime] = None)
         "objets_distincts_reserves": len({r.objet_id for r in debutees}),
         "emprunteurs_actifs": len({r.user_id for r in debutees}),
         "nouveaux_inscrits": sum(1 for u in users if u.created_at and in_period(u.created_at)),
+        "prix_economise_eur": eco["prix"],
+        "co2_economise_kg": eco["co2"],
+        "objets_sans_estimation": eco["sans_estimation"],
         "top_objets": top_objets,
         "par_categorie": [{"nom": n, "reservations": c} for n, c in par_categorie.most_common()],
         "par_lieu": [{"nom": n, "reservations": c} for n, c in par_lieu.most_common()],
     }
 
     # --- Séries temporelles (abscisse = temps) ---
-    res_series = Counter(_key(period, r.date_debut) for r in debutees)
-    ret_series = Counter(_key(period, r.date_fin) for r in rendus)
+    res_series = Counter(_key(par_mois, r.date_debut) for r in debutees)
+    ret_series = Counter(_key(par_mois, r.date_fin) for r in rendus)
     series = {
         "labels": [label for _, label in buckets],
         "reservations": [res_series.get(k, 0) for k, _ in buckets],
@@ -140,7 +218,9 @@ def compute_stats(session: Session, period: str, now: Optional[datetime] = None)
 
     return {
         "periode": period,
-        "periode_label": LABELS_PERIODE[period],
+        "periode_label": (
+            f"Du {start:%d/%m/%Y} au {end:%d/%m/%Y}" if period == PERIODE_CUSTOM else LABELS_PERIODE[period]
+        ),
         "debut": start.date().isoformat(),
         "fin": end.date().isoformat(),
         "genere_le": now.strftime("%d/%m/%Y %H:%M"),

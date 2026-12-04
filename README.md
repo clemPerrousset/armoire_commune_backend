@@ -125,6 +125,7 @@ Fichiers de tests :
 - `test_late_returns.py` — gestion des retards (extension / alerte)
 - `test_auth.py`, `test_favoris.py`, `test_historique.py`, `test_lieux.py`, `test_tags.py`, `test_point_relais.py`, `test_super_promote.py`
 - `test_nouveautes.py` — clôture mercredi 16h, adhésions (création/recrédit), crédits admin, emprunteur + PDF, événements, parsing du mail Yapla
+- `test_prix_co2.py` — prix neuf / CO2 des objets (`super-search`, `super-update`), bilan `/users/me/bilan`, stats trimestre / plage libre / économies
 - `test_migrate.py` — migration additive (colonnes manquantes ajoutées + backfill du DEFAULT, idempotence)
 
 ---
@@ -155,6 +156,9 @@ curl -X POST "http://127.0.0.1:8000/auth/login" \
 
 ```bash
 curl "http://127.0.0.1:8000/users/me" -H "Authorization: Bearer TOKEN"
+
+# Bilan : prix neuf et CO2 économisés grâce à mes emprunts terminés
+curl "http://127.0.0.1:8000/users/me/bilan" -H "Authorization: Bearer TOKEN"
 
 # Favoris
 curl "http://127.0.0.1:8000/users/favoris" -H "Authorization: Bearer TOKEN"
@@ -197,6 +201,45 @@ curl -X POST "http://127.0.0.1:8000/admin/objets/1/clear-alert" \
 # Objets en alerte (admin)
 curl "http://127.0.0.1:8000/admin/objets/alerts" -H "Authorization: Bearer TOKEN_ADMIN"
 ```
+
+**Prix neuf et CO2** : chaque objet porte `prix_neuf` (€ TTC d'achat neuf), `co2_kg` (kg CO2e de fabrication évités en empruntant au lieu d'acheter neuf) et `estimation_source` (`estime` ou `manuel`). Ces trois champs sont renvoyés à tous par `GET /objets`, `GET /objets/{id}`, favoris et historique. Un admin peut renseigner `prix_neuf` et `co2_kg` (≥ 0, optionnels) à la création (`POST /objets`) et via `PUT /admin/objets/{id}` (`null` = effacer) ; la source passe alors à `manuel`.
+
+**Renseigner en masse, sans token** (mot de passe `superUserPassword`, comme les `super-*` des membres ; `$SUPER` = ce mot de passe) :
+
+```bash
+# Lister (triés par nom) — "q" optionnel : filtre sur le nom, sans tenir compte de la casse ni des accents
+curl -X POST "http://127.0.0.1:8000/admin/objets/super-search" -H "Content-Type: application/json" \
+  -d "{\"password\":\"$SUPER\",\"q\":\"perceuse\"}"
+# → [{"id":1,"nom":"Perceuse","prix_neuf":null,"co2_kg":null,"estimation_source":null}]
+
+# Mettre à jour un objet identifié par id
+curl -X POST "http://127.0.0.1:8000/admin/objets/super-update" -H "Content-Type: application/json" \
+  -d "{\"password\":\"$SUPER\",\"id\":1,\"prix_neuf\":79.9,\"co2_kg\":12.5,\"estimation_source\":\"estime\"}"
+
+# ... ou par nom exact (insensible à la casse)
+curl -X POST "http://127.0.0.1:8000/admin/objets/super-update" -H "Content-Type: application/json" \
+  -d "{\"password\":\"$SUPER\",\"nom\":\"Perceuse\",\"prix_neuf\":79.9,\"co2_kg\":12.5}"
+```
+
+`super-update` ne modifie que les champs fournis (non null) et répond par l'objet (même forme que `super-search`). Il est idempotent : on peut le rejouer en boucle (`jq -c '.[]' objets.json | while read -r o; do curl -s -X POST ... -d "$(echo "$o" | jq -c --arg p "$SUPER" '. + {password:$p}')"; echo; done`).
+
+**Remplir tout le catalogue d'un coup** : `scripts/objets_estimations.json` contient une estimation (prix neuf, CO2 de fabrication, sources et niveau de confiance) pour les ~128 objets du catalogue. `scripts/appliquer_estimations.py` rapproche chaque objet du serveur d'une ligne du fichier par son nom, puis appelle `super-update`. Simulation par défaut (rien n'est écrit), `--apply` pour écrire, les valeurs saisies à la main (`manuel`) ne sont pas écrasées :
+
+```bash
+SUPER=... API_URL=http://127.0.0.1:8000 python scripts/appliquer_estimations.py          # simulation
+SUPER=... API_URL=http://127.0.0.1:8000 python scripts/appliquer_estimations.py --apply  # écriture
+```
+
+Ces valeurs sont des **estimations** : le CO2 vient de l'API Impact CO2 de l'ADEME quand une catégorie correspond, sinon de poids × facteur d'émission (confiance indiquée dans le JSON). Elles se corrigent objet par objet avec `super-update`.
+
+| Champ | Rôle |
+|---|---|
+| `id` ou `nom` | identifie l'objet : `id`, sinon `nom` exact (insensible à la casse). Avec `id`, `nom` renomme l'objet |
+| `prix_neuf` | € TTC, ≥ 0 |
+| `co2_kg` | kg CO2e, ≥ 0 |
+| `estimation_source` | `estime` ou `manuel` ; si `prix_neuf` ou `co2_kg` est fourni sans source, elle passe à `manuel` |
+
+Codes : 200, 400 (valeur négative, ni `id` ni `nom`, source vide), 401 (mauvais mot de passe), 404 (objet introuvable), 409 (le nom désigne plusieurs objets : utiliser `id`).
 
 ### Réservations
 
@@ -348,6 +391,35 @@ curl -X POST "http://127.0.0.1:8000/admin/users/2/credits" -H "Authorization: Be
 curl -X POST "http://127.0.0.1:8000/admin/users/2/credits" -H "Authorization: Bearer TOKEN_ADMIN"   -H "Content-Type: application/json" -d '{"operation":"reset"}'
 ```
 
+### Bilan d'un membre
+
+`GET /users/me/bilan` (token utilisateur) : on prend les couples (membre, objet) distincts ayant au moins une réservation `terminee` pour ce membre. Un objet emprunté 5 fois par la même personne compte **une fois** ; deux personnes qui ont emprunté le même objet comptent chacune. L'adhésion annuelle (30 €, `ADHESION_EUR` dans `membership.py`) est déduite du prix économisé, sans descendre sous 0. Les objets sans `prix_neuf` ou sans `co2_kg` comptent 0 pour la donnée manquante et sont signalés dans `nb_objets_sans_estimation`. Montants arrondis à 2 décimales.
+
+```bash
+curl "http://127.0.0.1:8000/users/me/bilan" -H "Authorization: Bearer TOKEN"
+# {"prix_economise_brut":170.5,"adhesion_eur":30.0,"prix_economise":140.5,
+#  "co2_economise_kg":16.25,"nb_objets":2,"nb_objets_sans_estimation":0}
+```
+
+### Statistiques (admin)
+
+`GET /admin/stats` (JSON) et `GET /admin/stats/pdf` (rapport joint à un e-mail par l'app) acceptent :
+
+| Paramètre | Valeurs |
+|---|---|
+| `periode` | `semaine` (7 derniers jours), `mois` (30 j, défaut), `trimestre` (90 jours, courbe par jour), `annee` (12 derniers mois, courbe par mois), `custom` |
+| `debut`, `fin` | dates ISO `AAAA-MM-JJ` (incluses), **obligatoires** si `periode=custom` |
+
+Pour `custom` : courbe par jour si la plage dure 92 jours ou moins, sinon par mois ; libellé « Du JJ/MM/AAAA au JJ/MM/AAAA ». Réponse 400 si le format est invalide, si `fin` < `debut` ou si la plage dépasse 5 ans.
+
+```bash
+curl "http://127.0.0.1:8000/admin/stats?periode=trimestre" -H "Authorization: Bearer TOKEN_ADMIN"
+curl "http://127.0.0.1:8000/admin/stats?periode=custom&debut=2030-01-01&fin=2030-03-31" -H "Authorization: Bearer TOKEN_ADMIN"
+curl -o stats.pdf "http://127.0.0.1:8000/admin/stats/pdf?periode=custom&debut=2029-01-01&fin=2030-01-31" -H "Authorization: Bearer TOKEN_ADMIN"
+```
+
+Le bloc `activite` contient en plus `prix_economise_eur`, `co2_economise_kg` et `objets_sans_estimation` : somme sur les couples (membre, objet) distincts parmi les réservations dont `date_debut` est dans la période et dont le statut n'est pas `annulee` (en cours, terminées, archivées). L'adhésion n'est pas déduite. Ces chiffres figurent aussi dans le PDF.
+
 ### Retraits : emprunteurs et PDF (admin)
 
 `GET /admin/reservations` renvoie pour chaque réservation l'emprunteur (`user` : prénom, nom, email, téléphone) pour pouvoir le contacter.
@@ -468,6 +540,9 @@ curl -X POST "http://127.0.0.1:8000/objets/1/retourner?lieu_id=1" \
 | `alert` | bool | True = retard avec conflit de réservation |
 | `tag_id` | int? | Catégorie |
 | `current_lieu_id` | int? | Localisation physique actuelle |
+| `prix_neuf` | float? | Prix d'achat neuf, € TTC |
+| `co2_kg` | float? | kg CO2e de fabrication évités en empruntant au lieu d'acheter neuf |
+| `estimation_source` | str? | `estime` ou `manuel` |
 
 ### User (champs ajoutés)
 | Champ | Type | Description |

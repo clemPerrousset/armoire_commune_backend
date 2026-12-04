@@ -6,6 +6,8 @@ from datetime import datetime
 from typing import Optional
 
 CREDITS_INITIAUX = 60
+# Prix de l'adhésion annuelle (€), déduit du « prix économisé » dans le bilan d'un membre
+ADHESION_EUR = 30.0
 
 # Segmentation Yapla : 1 - Solidaire, 2 - Standard, 3 - Bienfaiteur·ice / Structure, 4 - Ateliers / Soutien
 TYPES_ADHESION = {

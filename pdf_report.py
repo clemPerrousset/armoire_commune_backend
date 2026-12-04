@@ -116,6 +116,19 @@ def build_pdf(stats: Dict) -> bytes:
         ("Nouveaux inscrits", act["nouveaux_inscrits"]),
     ])
 
+    _title(pdf, "Économies réalisées par les emprunts")
+    _rows(pdf, [
+        ("Prix d'achat neuf économisé", f"{act['prix_economise_eur']:.2f} EUR"),
+        ("CO2 de fabrication évité", f"{act['co2_economise_kg']:.2f} kg CO2e"),
+        ("Emprunts sans estimation (comptés 0)", act["objets_sans_estimation"]),
+    ])
+    pdf.set_font("Helvetica", "I", 8)
+    pdf.set_text_color(*GREY)
+    pdf.cell(
+        0, 5, _t("Un objet compte une fois par emprunteur sur la période ; adhésions non déduites."),
+        new_x="LMARGIN", new_y="NEXT",
+    )
+
     _title(pdf, "État actuel")
     _rows(pdf, [
         ("Utilisateurs inscrits", snap["utilisateurs_inscrits"]),

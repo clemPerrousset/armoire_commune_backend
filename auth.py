@@ -8,6 +8,7 @@ from sqlmodel import Session
 
 from database import get_session
 from models import User
+import hmac
 import os
 
 # Configuration
@@ -66,6 +67,12 @@ def get_current_user_optional(token: Optional[str] = Depends(OAuth2PasswordBeare
 
     user = session.query(User).filter(User.email == email).first()
     return user
+
+def check_super_password(password: str) -> None:
+    """Vérifie le mot de passe super-utilisateur (variable d'environnement superUserPassword), sans token."""
+    super_password = os.getenv("superUserPassword")
+    if not super_password or not hmac.compare_digest(password.encode(), super_password.encode()):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
 
 def get_current_admin(current_user: User = Depends(get_current_user)):
     if not current_user.is_admin:
