@@ -33,6 +33,7 @@ class ObjetCreate(SQLModel):
     consommable_ids: List[int] = []
     disponibilite_globale: bool = True
     stockage: Optional[str] = None
+    objet_lourd: bool = False  # TODO(temporaire) : voir Objet.objet_lourd
 
 
 class ObjetUpdate(SQLModel):
@@ -42,6 +43,7 @@ class ObjetUpdate(SQLModel):
     tag_ids: Optional[List[int]] = None
     consommable_ids: Optional[List[int]] = None
     stockage: Optional[str] = None
+    objet_lourd: Optional[bool] = None
 
 
 class TagOut(BaseModel):
@@ -66,6 +68,7 @@ class ObjetRead(BaseModel):
     image: Optional[str] = None
     disponibilite_globale: bool
     alert: bool
+    objet_lourd: bool = False
     current_lieu_id: Optional[int] = None
     tag_id: Optional[int] = None
     tag: Optional[TagOut] = None
@@ -86,6 +89,7 @@ def objet_to_read(obj: Objet, is_admin: bool = False) -> ObjetRead:
         image=obj.image,
         disponibilite_globale=obj.disponibilite_globale,
         alert=obj.alert,
+        objet_lourd=obj.objet_lourd,
         current_lieu_id=obj.current_lieu_id,
         tag_id=obj.tag_id,
         tag=TagOut(id=obj.tag.id, nom=obj.tag.nom) if obj.tag else None,
@@ -224,7 +228,7 @@ def update_objet(
         raise HTTPException(status_code=404, detail="Objet not found")
 
     fields = objet_in.model_dump(exclude_unset=True)
-    for key in ("nom", "description", "stockage"):
+    for key in ("nom", "description", "stockage", "objet_lourd"):
         if key in fields:
             setattr(obj, key, fields[key])
     session.add(obj)

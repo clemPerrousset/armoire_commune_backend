@@ -10,6 +10,9 @@ from auth import get_current_user, get_current_admin
 from routers.fermetures import week_end
 import booking
 
+# TODO(temporaire) : Maison Maladière, 25 rue Balzac 21000 Dijon
+LIEU_OBJETS_LOURDS_ID = 2
+
 router = APIRouter(tags=["Reservations"])
 
 
@@ -140,6 +143,9 @@ def create_reservation(
     lieu = session.get(Lieu, res_in.lieu_id)
     if not lieu:
         raise HTTPException(status_code=404, detail="Lieu not found")
+    # TODO(temporaire) : règle codée en dur, à remplacer par des lieux autorisés par objet
+    if obj.objet_lourd and res_in.lieu_id != LIEU_OBJETS_LOURDS_ID:
+        raise HTTPException(status_code=400, detail="Cet objet lourd ne peut être retiré qu'à la Maison Maladière")
 
     # Vérifie crédits suffisants
     if current_user.type_adhesion == "soutien" and current_user.credits < res_in.nb_semaines:

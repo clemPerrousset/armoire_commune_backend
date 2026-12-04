@@ -96,6 +96,9 @@ class Objet(SQLModel, table=True):
     disponibilite_globale: bool = Field(default=True)
     alert: bool = Field(default=False)
     stockage: Optional[str] = Field(default=None)  # code d'emplacement (A1, B2…), visible admin uniquement
+    # TODO(temporaire) : « objet lourd » = ne se retire qu'à la Maison Maladière (voir LIEU_OBJETS_LOURDS_ID).
+    # Sera remplacé par un niveau d'abstraction (lieux autorisés par objet) : à retirer à ce moment-là.
+    objet_lourd: bool = Field(default=False)
 
     current_lieu_id: Optional[int] = Field(default=None, foreign_key="lieu.id", ondelete="SET NULL")
     current_lieu: Optional[Lieu] = Relationship()

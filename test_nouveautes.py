@@ -391,3 +391,26 @@ def test_super_delete(session, monkeypatch):
     assert client.post(url, json=ok).json() == {"status": "deleted", "email": "alice@test.com"}
     assert session.exec(select(User).where(User.email == "alice@test.com")).first() is None
     assert client.post(url, json=ok).status_code == 404
+
+
+def test_objet_lourd_uniquement_a_la_maladiere(session):
+    """TODO(temporaire) : règle codée en dur (lieu id 2) en attendant des lieux par objet."""
+    admin, _, lieu1, objet = _base(session)
+    maladiere = Lieu(nom="Maison Maladière", lat=47.34091, long=5.04, adresse="25 rue Balzac 21000 Dijon")
+    session.add(maladiere)
+    session.commit()
+    session.refresh(maladiere)
+    assert maladiere.id == 2
+
+    ah = _login("admin@test.com", "admin")
+    assert client.get(f"/objets/{objet.id}", headers=ah).json()["objet_lourd"] is False
+    r = client.put(f"/admin/objets/{objet.id}", json={"objet_lourd": True}, headers=ah)
+    assert r.status_code == 200 and r.json()["objet_lourd"] is True
+    cree = client.post("/objets", json={"nom": "Établi", "description": "x", "objet_lourd": True}, headers=ah).json()
+    assert cree["objet_lourd"] is True
+
+    uh = _login("alice@test.com", "user")
+    corps = {"objet_id": objet.id, "date_debut": datetime(2025, 1, 6, 10, 0).isoformat(), "nb_semaines": 1}
+    refuse = client.post("/reservations", json={**corps, "lieu_id": lieu1.id}, headers=uh)
+    assert refuse.status_code == 400 and "Maladière" in refuse.json()["detail"]
+    assert client.post("/reservations", json={**corps, "lieu_id": 2}, headers=uh).status_code == 200
