@@ -163,6 +163,18 @@ def test_credits_admin(session):
     assert [u["email"] for u in client.get("/admin/users?q=durand", headers=ah).json()] == ["alice@test.com"]
 
 
+def test_recherche_super_indique_le_mot_de_passe_temporaire(session, monkeypatch):
+    monkeypatch.setenv("superUserPassword", "secret123")
+    monkeypatch.setenv("ADHESION_API_KEY", "k")
+    _base(session)
+    client.post("/integrations/adhesion", headers={"X-Adhesion-Key": "k"}, json={
+        "email": "new@test.com", "prenom": "Jean", "nom": "Dupuis", "password": "Jean0412", "type_adhesion": "2 - Standard"})
+    found = {u["email"]: u for u in client.post(
+        "/admin/users/super-search", json={"password": "secret123"}).json()}
+    assert found["new@test.com"]["has_default_password"] is True      # mot de passe temporaire jamais changé
+    assert found["alice@test.com"]["has_default_password"] is False   # mot de passe choisi par l'utilisateur
+
+
 def test_credits_et_recherche_super_password(session, monkeypatch):
     monkeypatch.setenv("superUserPassword", "secret123")
     _, user, _, _ = _base(session)

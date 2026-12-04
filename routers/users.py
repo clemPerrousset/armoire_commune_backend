@@ -45,6 +45,13 @@ class UserRead(BaseModel):
     class Config:
         from_attributes = True
 
+def _user_read(user) -> "UserRead":
+    """UserRead avec has_default_password calculé (rappel de mot de passe initial), comme /users/me."""
+    data = UserRead.model_validate(user)
+    data.has_default_password = bool(user.password_temporaire) or verify_password(DEFAULT_PASSWORD, user.password_hash)
+    return data
+
+
 class PasswordChange(BaseModel):
     current_password: str
     new_password: str
@@ -262,7 +269,7 @@ def list_admins_super(
         )
 
     admins = session.exec(select(User).where(User.is_admin == True)).all()
-    return admins
+    return [_user_read(u) for u in admins]
 
 
 @router.post("/admin/users/{user_id}/lieux/{lieu_id}")
@@ -387,7 +394,7 @@ def list_users_admin(
     if q:
         needle = q.strip().lower()
         users = [u for u in users if needle in f"{u.prenom} {u.nom} {u.email}".lower()]
-    return users
+    return [_user_read(u) for u in users]
 
 
 class SuperSearchRequest(BaseModel):
@@ -432,7 +439,7 @@ def search_users_super(request: SuperSearchRequest, session: Session = Depends(g
     if request.q:
         needle = request.q.strip().lower()
         users = [u for u in users if needle in f"{u.prenom} {u.nom} {u.email}".lower()]
-    return users
+    return [_user_read(u) for u in users]
 
 
 @router.post("/admin/users/super-credits", response_model=UserRead)
@@ -446,7 +453,7 @@ def update_credits_super(request: SuperCreditsRequest, session: Session = Depend
     session.add(user)
     session.commit()
     session.refresh(user)
-    return user
+    return _user_read(user)
 
 
 @router.post("/admin/users/{user_id}/credits", response_model=UserRead)
@@ -476,4 +483,4 @@ def update_user_credits(
     session.add(user)
     session.commit()
     session.refresh(user)
-    return user
+    return _user_read(user)
