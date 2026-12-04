@@ -77,7 +77,8 @@ def test_parse_type_et_mot_de_passe():
     assert parse_type_adhesion("3 - Bienfaiteur·ice / Structure") == "bienfaiteur"
     assert parse_type_adhesion("4 - Ateliers / Soutien") == "soutien"
     assert parse_type_adhesion(None) is None
-    assert generate_temp_password("Clément", datetime(2026, 12, 4)) == "Clement0412"
+    assert generate_temp_password("Clément", datetime(2026, 12, 4)) == "clement0412"
+    assert generate_temp_password("Jean-Marc", datetime(2026, 12, 4)) == "jeanmarc0412"
 
 
 ADHESION = {"email": "Quentin.Lepere@sfr.fr", "prenom": "Quentin", "nom": "LEPERE", "telephone": "0624240896",
@@ -173,6 +174,40 @@ def test_recherche_super_indique_le_mot_de_passe_temporaire(session, monkeypatch
         "/admin/users/super-search", json={"password": "secret123"}).json()}
     assert found["new@test.com"]["has_default_password"] is True      # mot de passe temporaire jamais changé
     assert found["alice@test.com"]["has_default_password"] is False   # mot de passe choisi par l'utilisateur
+
+
+def test_super_update_modifie_uniquement_les_champs_fournis(session, monkeypatch):
+    monkeypatch.setenv("superUserPassword", "secret123")
+    _base(session)
+    url = "/admin/users/super-update"
+    base = {"password": "secret123", "email": "alice@test.com"}
+
+    r = client.post(url, json={**base, "telephone": "0700000000", "type_adhesion": "1 - Solidaire", "credits": 42})
+    u = r.json()
+    assert r.status_code == 200 and u["telephone"] == "0700000000" and u["type_adhesion"] == "solidaire" and u["credits"] == 42
+    assert (u["prenom"], u["nom"]) == ("Alice", "Durand")          # non fournis : inchangés
+
+    u = client.post(url, json={**base, "prenom": "Alicia", "nouvel_email": "Alicia@Test.com"}).json()
+    assert u["prenom"] == "Alicia" and u["email"] == "alicia@test.com" and u["credits"] == 42
+
+    # Erreurs : e-mail déjà pris, type inconnu, nom vide, crédits négatifs, inconnu, mauvais mot de passe
+    other = {"password": "secret123", "email": "alicia@test.com"}
+    assert client.post(url, json={**other, "nouvel_email": "admin@test.com"}).status_code == 409
+    assert client.post(url, json={**other, "type_adhesion": "9 - Zzz"}).status_code == 400
+    assert client.post(url, json={**other, "nom": "  "}).status_code == 400
+    assert client.post(url, json={**other, "credits": -1}).status_code == 400
+    assert client.post(url, json={**other, "email": "nobody@test.com", "credits": 1}).status_code == 404
+    assert client.post(url, json={**other, "password": "mauvais", "credits": 1}).status_code == 401
+
+    # Création si inconnu (prénom + nom fournis) : mot de passe "prénomJJMM" sans accent/tiret/majuscule
+    r = client.post(url, json={**other, "email": "Jean@Test.com", "prenom": "Élise-Marie", "nom": "Dupont", "type_adhesion": "4 - Soutien"})
+    assert r.status_code == 201
+    u = r.json()
+    assert u["email"] == "jean@test.com" and u["credits"] == 0 and u["has_default_password"] is True
+    pw = "elisemarie" + datetime.utcnow().strftime("%d%m")
+    assert "Authorization" in _login("jean@test.com", pw)
+    # Rappel : mise à jour (200), pas de doublon
+    assert client.post(url, json={**other, "email": "jean@test.com", "prenom": "Élise-Marie", "nom": "Dupont", "credits": 5}).status_code == 200
 
 
 def test_credits_et_recherche_super_password(session, monkeypatch):

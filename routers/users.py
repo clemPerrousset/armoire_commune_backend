@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlmodel import Session, select
 from typing import List, Optional
@@ -11,7 +11,7 @@ import hmac
 from models import User, Objet, UserObjetFavorisLink, UserObjetHistoriqueLink, Lieu, UserLieuLink, Notification
 from routers.objets import ObjetRead, objet_to_read
 from datetime import datetime
-from membership import credits_for, parse_type_adhesion, CREDITS_INITIAUX
+from membership import credits_for, parse_type_adhesion, generate_temp_password, CREDITS_INITIAUX
 from auth import get_password_hash, create_access_token, verify_password, get_current_admin, get_current_user, ACCESS_TOKEN_EXPIRE_MINUTES
 
 router = APIRouter()
@@ -450,6 +450,79 @@ def update_credits_super(request: SuperCreditsRequest, session: Session = Depend
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     _apply_credits(user, request.operation, request.montant)
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    return _user_read(user)
+
+
+class SuperUpdateRequest(BaseModel):
+    password: str
+    email: str                              # identifie le membre à modifier
+    # Champs optionnels : seuls ceux envoyés (non null) sont modifiés
+    nouvel_email: Optional[str] = None
+    prenom: Optional[str] = None
+    nom: Optional[str] = None
+    telephone: Optional[str] = None
+    type_adhesion: Optional[str] = None     # "1 - Solidaire", "standard", "soutien"...
+    adhesion_fin: Optional[datetime] = None
+    credits: Optional[int] = None           # valeur absolue (>= 0)
+
+
+@router.post("/admin/users/super-update", response_model=UserRead)
+def update_user_super(request: SuperUpdateRequest, response: Response, session: Session = Depends(get_session)):
+    """Met à jour la fiche d'un membre (identifié par e-mail), sans token admin ; la crée s'il n'existe pas.
+    Pensé pour être appelé en boucle sur un tableau de membres : seuls les champs fournis changent.
+    Création (réponse 201) : prenom et nom obligatoires, mot de passe temporaire "prénomJJMM"
+    (minuscules, sans accent ni tiret, date du jour), type par défaut standard et crédits associés."""
+    _check_super_password(request.password)
+    email = request.email.strip().lower()
+    user = session.exec(select(User).where(User.email == email)).first()
+    if not user:
+        if "@" not in email:
+            raise HTTPException(status_code=400, detail="email invalide")
+        if not (request.prenom or "").strip() or not (request.nom or "").strip():
+            raise HTTPException(status_code=404, detail="User not found (prenom et nom requis pour le créer)")
+        type_ = parse_type_adhesion(request.type_adhesion) if request.type_adhesion else "standard"
+        if not type_:
+            raise HTTPException(status_code=400, detail="type_adhesion inconnu (1 - Solidaire, 2 - Standard, 3 - Bienfaiteur, 4 - Soutien)")
+        now = datetime.utcnow()
+        user = User(
+            nom=request.nom.strip(), prenom=request.prenom.strip(), email=email,
+            password_hash=get_password_hash(generate_temp_password(request.prenom, now)),
+            password_temporaire=True, type_adhesion=type_, credits=credits_for(type_),
+            credits_reset_date=now,
+        )
+        session.add(user)
+        session.flush()
+        response.status_code = 201
+
+    if request.nouvel_email is not None:
+        nouveau = request.nouvel_email.strip().lower()
+        if not nouveau or "@" not in nouveau:
+            raise HTTPException(status_code=400, detail="nouvel_email invalide")
+        if nouveau != user.email and session.exec(select(User).where(User.email == nouveau)).first():
+            raise HTTPException(status_code=409, detail="Cet e-mail est déjà utilisé")
+        user.email = nouveau
+    for champ in ("prenom", "nom"):
+        valeur = getattr(request, champ)
+        if valeur is not None:
+            if not valeur.strip():
+                raise HTTPException(status_code=400, detail=f"{champ} ne peut pas être vide")
+            setattr(user, champ, valeur.strip())
+    if request.telephone is not None:
+        user.telephone = request.telephone.strip() or None
+    if request.type_adhesion is not None:
+        type_ = parse_type_adhesion(request.type_adhesion)
+        if not type_:
+            raise HTTPException(status_code=400, detail="type_adhesion inconnu (1 - Solidaire, 2 - Standard, 3 - Bienfaiteur, 4 - Soutien)")
+        user.type_adhesion = type_
+    if request.adhesion_fin is not None:
+        user.adhesion_fin = request.adhesion_fin
+    if request.credits is not None:
+        if request.credits < 0:
+            raise HTTPException(status_code=400, detail="credits doit être >= 0")
+        user.credits = request.credits
     session.add(user)
     session.commit()
     session.refresh(user)

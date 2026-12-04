@@ -8,8 +8,8 @@ Format du mail (sujet InfosAdhesionApp), une valeur par ligne :
 
 Pour chaque mail trouvé dans le dossier source :
   1. extrait prénom, nom (obligatoires), email, téléphone, type d'adhésion et dates,
-  2. appelle POST /integrations/adhesion avec un mot de passe temporaire "PrénomJourMois"
-     (ex. Clement0412 pour une adhésion le 4 décembre). Côté API :
+  2. appelle POST /integrations/adhesion avec un mot de passe temporaire "prénomJJMM" (minuscules, sans accent ni tiret)
+     (ex. clement0412 pour une adhésion le 4 décembre). Côté API :
        - compte inexistant  -> création, avec les droits et crédits du type d'adhésion,
        - compte existant    -> réadhésion : crédits remis à 60 (0 pour "4 - Ateliers / Soutien"),
                                mot de passe inchangé,

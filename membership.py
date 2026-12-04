@@ -39,8 +39,8 @@ def credits_for(type_adhesion: Optional[str]) -> int:
 
 
 def generate_temp_password(prenom: str, when: datetime) -> str:
-    """"prénomJourMois", ex. Clement0412 pour Clément inscrit un 4 décembre."""
+    """"prénomJourMois" en minuscules, sans accent ni tiret, ex. clement0412."""
     letters = "".join(
         c for c in unicodedata.normalize("NFKD", prenom) if c.isalpha() and ord(c) < 128
     )
-    return f"{letters.capitalize() or 'Membre'}{when:%d%m}"
+    return f"{letters.lower() or 'membre'}{when:%d%m}"

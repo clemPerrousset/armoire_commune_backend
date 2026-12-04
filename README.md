@@ -50,10 +50,10 @@ Prérequis : `msmtp` configuré dans `/etc/msmtprc`. Test sans envoi : `sudo bas
 
 | Situation | Effet |
 |---|---|
-| Adresse inconnue | **Création du compte** (prénom, nom, email, téléphone, type d'adhésion), mot de passe temporaire `PrénomJourMois` (ex. `Clement0412` pour une adhésion un 4 décembre) |
+| Adresse inconnue | **Création du compte** (prénom, nom, email, téléphone, type d'adhésion), mot de passe temporaire `prénomJourMois` en minuscules, sans accent ni tiret (ex. `clement0412` pour une adhésion un 4 décembre) |
 | Adresse déjà connue (réadhésion) | **Recrédit** : crédits remis à 60 (0 pour Ateliers / Soutien), type et téléphone mis à jour, mot de passe inchangé |
 
-Le mail doit contenir, une valeur par ligne : prénom, nom (**obligatoires** : sans eux le mail reste en place et est signalé), email, téléphone, date de fin, type d'adhésion, date d'adhésion. Le « mot de passe temporaire » écrit dans le mail Yapla n'est pas lu : c'est le script qui génère `PrénomJourMois` (accents retirés, date d'adhésion). **Le texte envoyé à l'adhérent doit donner la même règle** pour qu'il puisse se connecter.
+Le mail doit contenir, une valeur par ligne : prénom, nom (**obligatoires** : sans eux le mail reste en place et est signalé), email, téléphone, date de fin, type d'adhésion, date d'adhésion. Le « mot de passe temporaire » écrit dans le mail Yapla n'est pas lu : c'est le script qui génère `prénomJJMM` (tout en minuscules, accents et tirets retirés, date d'adhésion). **Le texte envoyé à l'adhérent doit donner la même règle** pour qu'il puisse se connecter.
 
 | Type Yapla | Droits | Crédits |
 |---|---|---|
@@ -300,6 +300,34 @@ curl -X POST "http://127.0.0.1:8000/admin/users/super-credits" -H "Content-Type:
   -d '{"password":"SUPER_USER_PASSWORD","email":"membre@mail.fr","operation":"retirer","montant":3}'
 curl -X POST "http://127.0.0.1:8000/admin/users/super-credits" -H "Content-Type: application/json" \
   -d '{"password":"SUPER_USER_PASSWORD","email":"membre@mail.fr","operation":"reset"}'
+```
+
+**Mettre à jour (ou créer) la fiche d'un membre** (`super-update`) : seuls les champs fournis changent ; si l'e-mail n'existe pas et que `prenom` + `nom` sont fournis, le membre est **créé** (réponse 201, mot de passe temporaire `prénomJJMM` en minuscules sans accent ni tiret, type standard par défaut). Utile pour traiter un tableau de membres en boucle (ou le donner à un agent).
+
+```bash
+curl -X POST "http://127.0.0.1:8000/admin/users/super-update" -H "Content-Type: application/json" \
+  -d '{"password":"SUPER_USER_PASSWORD","email":"membre@mail.fr","prenom":"Alice","nom":"Martin","telephone":"0612345678","type_adhesion":"2 - Standard","credits":60}'
+```
+
+| Champ | Rôle |
+|---|---|
+| `email` (obligatoire) | identifie le membre |
+| `nouvel_email` | change son e-mail (409 s'il est déjà pris) |
+| `prenom`, `nom` | non vides |
+| `telephone` | chaîne vide = effacer |
+| `type_adhesion` | `1 - Solidaire`, `2 - Standard`, `3 - Bienfaiteur`, `4 - Soutien` (ou `solidaire`, `standard`…) |
+| `adhesion_fin` | date ISO |
+| `credits` | valeur absolue, ≥ 0 |
+
+Codes : 200 (fiche mise à jour), 201 (membre créé), 400 (valeur invalide), 401 (mauvais mot de passe), 404 (membre inconnu), 409 (e-mail déjà utilisé).
+
+Exemple en boucle à partir d'un fichier `membres.json` (tableau d'objets avec au moins `email`) :
+
+```bash
+jq -c '.[]' membres.json | while read -r m; do
+  curl -s -X POST "http://127.0.0.1:8000/admin/users/super-update" -H "Content-Type: application/json" \
+    -d "$(echo "$m" | jq -c --arg p "$SUPER_USER_PASSWORD" '. + {password:$p}')"; echo
+done
 ```
 
 Variante avec token d'un compte admin :
