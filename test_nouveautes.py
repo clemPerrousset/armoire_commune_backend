@@ -119,6 +119,23 @@ def test_adhesion_cree_puis_recredite(session, monkeypatch):
     _login("quentin.lepere@sfr.fr", "NouveauPass1")  # ancien mot de passe toujours valide
 
 
+def test_adhesion_complete_le_nom_d_un_compte_existant_sans_ecraser(session, monkeypatch):
+    monkeypatch.setenv("ADHESION_API_KEY", "k")
+    vide = User(nom="", prenom="", email="vide@test.com", password_hash=get_password_hash("x"))
+    plein = User(nom="Dupond", prenom="Zoe", email="plein@test.com", password_hash=get_password_hash("x"))
+    session.add(vide); session.add(plein); session.commit()
+    h = {"X-Adhesion-Key": "k"}
+    for mail in ("vide@test.com", "plein@test.com"):
+        r = client.post("/integrations/adhesion", headers=h, json={
+            "email": mail, "prenom": "Alice", "nom": "Martin", "password": "x", "type_adhesion": "2 - Standard"})
+        assert r.status_code == 200 and r.json()["status"] == "recredited"
+    session.expire_all()
+    v = session.exec(select(User).where(User.email == "vide@test.com")).one()
+    p = session.exec(select(User).where(User.email == "plein@test.com")).one()
+    assert (v.prenom, v.nom) == ("Alice", "Martin")
+    assert (p.prenom, p.nom) == ("Zoe", "Dupond")
+
+
 def test_adhesion_soutien_zero_credit_mais_compte_actif(session, monkeypatch):
     monkeypatch.setenv("ADHESION_API_KEY", "secret")
     _, _, lieu, objet = _base(session)

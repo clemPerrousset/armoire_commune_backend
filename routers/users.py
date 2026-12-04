@@ -348,6 +348,11 @@ def register_adhesion(
         user.type_adhesion = type_adhesion
         if body.telephone:
             user.telephone = body.telephone
+        # Comptes anciens sans identité : on complète depuis le mail (sans écraser un nom déjà saisi)
+        if not (user.prenom or "").strip():
+            user.prenom = body.prenom.strip()
+        if not (user.nom or "").strip():
+            user.nom = body.nom.strip()
     else:
         status_ = "created"
         user = User(
