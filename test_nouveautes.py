@@ -368,3 +368,14 @@ def test_archivage_reservation_terminee(session):
     assert client.post(f"/admin/reservations/{rid}/desarchiver", headers=ah).json()["archivee"] is False
     assert len(client.get("/admin/reservations", headers=ah).json()) == 1
     assert client.get("/admin/reservations/archivees", headers=ah).json() == []
+
+
+def test_mot_de_passe_aleatoire_et_mail_de_bienvenue():
+    from membership import generate_random_password
+    pw = generate_random_password()
+    assert len(pw) == 8 and not set(pw) & set("0O1lIo")
+    assert generate_random_password() != generate_random_password()
+    info, _ = _script().parse_lines(MAIL)
+    msg = _script().welcome_message("contact@larmoirecommune.fr", "L'Armoire Commune", info, "Abc23xyz")
+    body = msg.get_content()
+    assert msg["To"] == "quentin.lepere@sfr.fr" and "Abc23xyz" in body and "quentin.lepere@sfr.fr" in body

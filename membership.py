@@ -1,5 +1,6 @@
 """Types d'adhésion Yapla et droits associés."""
 import re
+import secrets
 import unicodedata
 from datetime import datetime
 from typing import Optional
@@ -44,3 +45,12 @@ def generate_temp_password(prenom: str, when: datetime) -> str:
         c for c in unicodedata.normalize("NFKD", prenom) if c.isalpha() and ord(c) < 128
     )
     return f"{letters.lower() or 'membre'}{when:%d%m}"
+
+
+# Sans 0/O/o, 1/l/I (confusions à la lecture)
+_PASSWORD_ALPHABET = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def generate_random_password(length: int = 8) -> str:
+    """Mot de passe temporaire aléatoire et lisible (cryptographiquement sûr)."""
+    return "".join(secrets.choice(_PASSWORD_ALPHABET) for _ in range(length))

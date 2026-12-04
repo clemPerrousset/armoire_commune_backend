@@ -53,7 +53,7 @@ Prérequis : `msmtp` configuré dans `/etc/msmtprc`. Test sans envoi : `sudo bas
 | Adresse inconnue | **Création du compte** (prénom, nom, email, téléphone, type d'adhésion), mot de passe temporaire `prénomJourMois` en minuscules, sans accent ni tiret (ex. `clement0412` pour une adhésion un 4 décembre) |
 | Adresse déjà connue (réadhésion) | **Recrédit** : crédits remis à 60 (0 pour Ateliers / Soutien), type et téléphone mis à jour, mot de passe inchangé |
 
-Le mail doit contenir, une valeur par ligne : prénom, nom (**obligatoires** : sans eux le mail reste en place et est signalé), email, téléphone, date de fin, type d'adhésion, date d'adhésion. Le « mot de passe temporaire » écrit dans le mail Yapla n'est pas lu : c'est le script qui génère `prénomJJMM` (tout en minuscules, accents et tirets retirés, date d'adhésion). **Le texte envoyé à l'adhérent doit donner la même règle** pour qu'il puisse se connecter.
+Le mail doit contenir, une valeur par ligne : prénom, nom (**obligatoires** : sans eux le mail reste en place et est signalé), email, téléphone, date de fin, type d'adhésion, date d'adhésion. Le « mot de passe temporaire » du mail Yapla n'est pas lu : le script génère un mot de passe aléatoire (8 caractères lisibles) et l'envoie par mail à l'adhérent à la création du compte (variables `MAIL_SMTP_HOST`, `MAIL_FROM_NAME`, `SEND_WELCOME`).
 
 | Type Yapla | Droits | Crédits |
 |---|---|---|

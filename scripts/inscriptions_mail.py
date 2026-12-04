@@ -8,11 +8,13 @@ Format du mail (sujet InfosAdhesionApp), une valeur par ligne :
 
 Pour chaque mail trouvé dans le dossier source :
   1. extrait prénom, nom (obligatoires), email, téléphone, type d'adhésion et dates,
-  2. appelle POST /integrations/adhesion avec un mot de passe temporaire "prénomJJMM" (minuscules, sans accent ni tiret)
-     (ex. clement0412 pour une adhésion le 4 décembre). Côté API :
+  2. appelle POST /integrations/adhesion avec un mot de passe temporaire ALÉATOIRE (8 caractères lisibles).
+     Côté API :
        - compte inexistant  -> création, avec les droits et crédits du type d'adhésion,
        - compte existant    -> réadhésion : crédits remis à 60 (0 pour "4 - Ateliers / Soutien"),
-                               mot de passe inchangé,
+                               mot de passe inchangé (aucun mail envoyé),
+  2bis. pour un compte créé, envoie un mail de bienvenue à l'adhérent avec ce mot de passe (SMTP ;
+     l'app impose de le changer à la première connexion),
   3. déplace le mail dans le dossier "mail inscription traités"
      (un mail sans nom/prénom ou sans adresse reste en place et est signalé).
 
@@ -24,6 +26,9 @@ Variables d'environnement :
   MAIL_PASS        mot de passe d'APPLICATION Google (pas le mot de passe normal)
   ADHESION_API_KEY clé partagée avec le backend (même valeur que dans son .env)
   MAIL_IMAP_HOST   défaut: imap.gmail.com
+  MAIL_SMTP_HOST   défaut: smtp.gmail.com (SSL, port 465) ; mêmes MAIL_USER / MAIL_PASS
+  MAIL_FROM_NAME   défaut: L'Armoire Commune
+  SEND_WELCOME     défaut: 1 ; mettre 0 pour ne pas envoyer le mail de bienvenue
   API_URL          défaut: http://localhost:8000
   SOURCE_FOLDER    défaut: "Numérique/Adhésion" (libellé Gmail où Yapla range les adhésions)
   SUBJECT_PATTERN  regex du sujet des mails d'adhésion, défaut: InfosAdhesionApp
@@ -42,14 +47,16 @@ import imaplib
 import json
 import os
 import re
+import smtplib
 import sys
 import urllib.error
 import urllib.request
 from datetime import datetime
 from email.header import decode_header, make_header
+from email.message import EmailMessage
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from membership import generate_temp_password  # noqa: E402  (module sans dépendance, partagé avec l'API)
+from membership import generate_random_password  # noqa: E402  (module sans dépendance, partagé avec l'API)
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 # Adresses qui ne sont jamais celle de la personne inscrite.
@@ -154,14 +161,44 @@ def parse_signup(msg):
     return parse_lines(body_text(msg).splitlines())
 
 
-def register(api_url, api_key, info):
+def welcome_message(sender, sender_name, info, password):
+    msg = EmailMessage()
+    msg["Subject"] = "Bienvenue à L'Armoire Commune : vos identifiants"
+    msg["From"] = f"{sender_name} <{sender}>"
+    msg["To"] = info["email"]
+    lines = [
+        f"Bonjour {info['prenom']},",
+        "",
+        "Votre adhésion à L'Armoire Commune est enregistrée, bienvenue !",
+        "",
+        "Pour vous connecter à l'application :",
+        f"  Identifiant : {info['email']}",
+        f"  Mot de passe temporaire : {password}",
+        "",
+        "L'application vous demandera de choisir votre propre mot de passe dès la première connexion.",
+        "",
+        "À bientôt,",
+        "L'équipe de L'Armoire Commune",
+    ]
+    msg.set_content("\n".join(lines) + "\n")
+    return msg
+
+
+def send_welcome(user, password_smtp, info, password):
+    host = os.environ.get("MAIL_SMTP_HOST", "smtp.gmail.com")
+    msg = welcome_message(user, os.environ.get("MAIL_FROM_NAME", "L'Armoire Commune"), info, password)
+    with smtplib.SMTP_SSL(host, 465, timeout=30) as smtp:
+        smtp.login(user, password_smtp)
+        smtp.send_message(msg)
+
+
+def register(api_url, api_key, info, password):
     """Appelle l'API : crée le compte ou, s'il existe, remet ses crédits à jour. Retourne 'created' ou 'recredited'."""
-    when = info["date_debut"] or datetime.now()
     payload = {
         "email": info["email"], "prenom": info["prenom"], "nom": info["nom"],
         "telephone": info["telephone"], "type_adhesion": info["type_adhesion"],
         "adhesion_fin": info["date_fin"].isoformat() if info["date_fin"] else None,
-        "password": generate_temp_password(info["prenom"], when),
+        "password": password,
     }
     req = urllib.request.Request(
         f"{api_url.rstrip('/')}/integrations/adhesion", data=json.dumps(payload).encode(),
@@ -217,11 +254,19 @@ def main():
             print(f"[dry-run] inscrirait ou recréditerait {label} puis déplacerait le mail")
             continue
         try:
-            result = register(api_url, api_key, info)
+            temp_password = generate_random_password()
+            result = register(api_url, api_key, info, temp_password)
         except Exception as e:  # le mail reste dans le dossier source pour un nouvel essai
             print(f"[erreur] {info['email']} : {e}")
             continue
         print(f"[{result}] {label}")
+        if result == "created" and os.environ.get("SEND_WELCOME", "1") != "0":
+            try:
+                send_welcome(user, password, info, temp_password)
+                print(f"  -> mail de bienvenue envoyé à {info['email']}")
+            except Exception as e:
+                # Le compte existe : on le signale avec le mot de passe pour pouvoir le transmettre à la main
+                print(f"[ALERTE] mail de bienvenue NON envoyé à {info['email']} ({e}) ; mot de passe temporaire : {temp_password}")
         imap.uid("copy", uid, folder)
         imap.uid("store", uid, "+FLAGS", r"(\Deleted)")
     if not args.dry_run:
