@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from database import create_db_and_tables
-from routers import users, admin_meta, objets, reservations, fermetures, stats
+from routers import users, admin_meta, objets, reservations, fermetures, stats, evenements
 import os
 
 # Créer le dossier images avant le montage StaticFiles
@@ -23,6 +23,7 @@ app.include_router(objets.router)
 app.include_router(reservations.router)
 app.include_router(fermetures.router)
 app.include_router(stats.router)
+app.include_router(evenements.router)
 
 @app.get("/")
 def read_root():

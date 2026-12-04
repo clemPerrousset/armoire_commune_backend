@@ -45,8 +45,15 @@ class User(SQLModel, table=True):
     # Date d'inscription (statistiques). Vide pour les comptes créés avant l'ajout de ce champ.
     created_at: Optional[datetime] = Field(default_factory=datetime.utcnow)
 
-    # Crédits : 100 par an, 1 déduit par semaine réservée
-    credits: int = Field(default=100)
+    telephone: Optional[str] = Field(default=None)
+    # Type d'adhésion Yapla : solidaire / standard / bienfaiteur / soutien (voir membership.py)
+    type_adhesion: Optional[str] = Field(default=None)
+    adhesion_fin: Optional[datetime] = Field(default=None)
+    # Vrai tant que la personne n'a pas remplacé le mot de passe généré à l'inscription.
+    password_temporaire: bool = Field(default=False)
+
+    # Crédits : 60 par adhésion, 1 déduit par semaine réservée
+    credits: int = Field(default=60)
     credits_reset_date: Optional[datetime] = Field(default=None)
 
     association_id: Optional[int] = Field(default=None, foreign_key="association.id")
@@ -149,3 +156,36 @@ class Fermeture(SQLModel, table=True):
     """Semaine de congé admin : bloque tous les objets à la réservation sur cette semaine."""
     id: Optional[int] = Field(default=None, primary_key=True)
     date_debut: datetime  # Jeudi de début de la semaine fermée
+
+
+class Evenement(SQLModel, table=True):
+    """Événement de l'association ; l'inscription réelle se fait sur Yapla (url_yapla)."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    titre: str
+    description: Optional[str] = None
+    adresse: Optional[str] = None
+    date_debut: datetime
+    image: Optional[str] = None
+    url_yapla: Optional[str] = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+# Statuts d'une inscription déclarée dans l'app (aucun lien direct avec Yapla)
+INSCRIPTION_INSCRIT = "inscrit"
+INSCRIPTION_A_VERIFIER = "desinscription_a_verifier"  # à rembourser / vérifier côté Yapla
+INSCRIPTION_TRAITEE = "desinscription_traitee"
+
+
+class EvenementInscription(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    evenement_id: int = Field(foreign_key="evenement.id", index=True)
+    user_id: int = Field(foreign_key="user.id", index=True)
+    statut: str = Field(default=INSCRIPTION_INSCRIT)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+class MigrationFlag(SQLModel, table=True):
+    """Migrations de données exécutées une seule fois (voir migrate.py)."""
+    name: str = Field(primary_key=True)
+    done_at: datetime = Field(default_factory=datetime.utcnow)

@@ -72,6 +72,19 @@ def migrate():
                 "SELECT id, tag_id FROM objet WHERE tag_id IS NOT NULL"
             ))
 
+        if {"user", "migrationflag"} <= tables_now:
+            _run_once(conn, "credits_60_v1", 'UPDATE "user" SET credits = 60')
+
+
+def _run_once(conn, name, sql):
+    """Exécute une migration de données une seule fois (marqueur dans migrationflag)."""
+    done = conn.execute(text("SELECT 1 FROM migrationflag WHERE name = :n"), {"n": name}).first()
+    if done:
+        return
+    print(f"[migrate] données : {name}")
+    conn.execute(text(sql))
+    conn.execute(text("INSERT INTO migrationflag (name, done_at) VALUES (:n, CURRENT_TIMESTAMP)"), {"n": name})
+
 
 if __name__ == "__main__":
     migrate()

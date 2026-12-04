@@ -13,6 +13,7 @@ from models import (
     UserObjetHistoriqueLink, UserObjetFavorisLink, Lieu, UserLieuLink, Tag, ObjetTagLink,
     STATUTS_BLOQUANTS, STATUT_SUIVANT
 )
+import booking
 from auth import get_current_admin, get_current_user_optional, get_current_point_relais, get_current_user
 
 IMAGE_DIR = "/data/images"
@@ -261,10 +262,10 @@ def list_objets(
     if not available:
         return [objet_to_read(o, is_admin) for o in objets]
 
-    if not date_check:
-        date_check = datetime.now()
-
-    check_start = _next_thursday(date_check)
+    if date_check:
+        check_start = _next_thursday(date_check)
+    else:
+        check_start = booking.first_bookable_thursday(booking.now_paris())
     check_end = check_start + timedelta(days=6)
     check_end = check_end.replace(hour=22, minute=0, second=0, microsecond=0)
 

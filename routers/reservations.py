@@ -8,6 +8,7 @@ from database import get_session
 from models import Reservation, Objet, User, Lieu, Fermeture, STATUTS_BLOQUANTS, STATUTS_EN_COURS, STATUT_SUIVANT
 from auth import get_current_user, get_current_admin
 from routers.fermetures import week_end
+import booking
 
 router = APIRouter(tags=["Reservations"])
 
@@ -31,6 +32,16 @@ class LieuBrief(BaseModel):
     class Config:
         from_attributes = True
 
+class UserBrief(BaseModel):
+    id: int
+    prenom: str
+    nom: str
+    email: str
+    telephone: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
 class ReservationRead(BaseModel):
     id: int
     date_debut: datetime
@@ -45,6 +56,11 @@ class ReservationRead(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class AdminReservationRead(ReservationRead):
+    """Réservation vue par l'admin : avec l'emprunteur, pour pouvoir le contacter."""
+    user: Optional[UserBrief] = None
 
 
 # --- Helpers ---
@@ -125,6 +141,11 @@ def create_reservation(
         raise HTTPException(status_code=404, detail="Lieu not found")
 
     # Vérifie crédits suffisants
+    if current_user.type_adhesion == "soutien" and current_user.credits < res_in.nb_semaines:
+        raise HTTPException(
+            status_code=400,
+            detail="Votre adhésion « Ateliers / Soutien » ne comprend pas de crédits d'emprunt"
+        )
     if current_user.credits < res_in.nb_semaines:
         raise HTTPException(
             status_code=400,
@@ -133,6 +154,15 @@ def create_reservation(
 
     # Ajustement au prochain jeudi
     date_debut = next_thursday(_naive(res_in.date_debut))
+    premier = booking.first_bookable_thursday(booking.now_paris())
+    if date_debut < premier:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Les réservations sont closes pour ce jeudi (possible jusqu'au mercredi 16h). "
+                f"Premier retrait possible : jeudi {premier:%d/%m/%Y}"
+            ),
+        )
     date_fin = compute_date_fin(date_debut, res_in.nb_semaines)
 
     # Congé de l'équipe : on ne bloque plus, la réservation est prolongée gratuitement
@@ -233,7 +263,7 @@ def list_reservations_for_objet(
     return reservations
 
 
-@router.get("/admin/reservations", response_model=List[ReservationRead])
+@router.get("/admin/reservations", response_model=List[AdminReservationRead])
 def list_all_reservations(
     status: Optional[str] = Query(None, description=(
         "Filtrer par statut : en_preparation, mis_a_disposition, retire, "
@@ -246,6 +276,41 @@ def list_all_reservations(
     if status:
         query = query.where(Reservation.status == status)
     return session.exec(query).all()
+
+
+@router.get("/admin/reservations/retraits.pdf")
+def retraits_pdf(
+    session: Session = Depends(get_session),
+    admin: User = Depends(get_current_admin)
+):
+    """PDF récapitulatif des réservations « en préparation », une page par lieu de retrait,
+    en tableau avec une colonne d'émargement vide (à remettre aux lieux de retrait)."""
+    from fastapi.responses import Response
+    from pdf_report import build_retraits_pdf
+
+    reservations = session.exec(
+        select(Reservation).where(Reservation.status == "en_preparation").order_by(Reservation.date_debut)
+    ).all()
+    lieux = {}
+    for r in reservations:
+        nom = r.lieu.nom if r.lieu else "Lieu non renseigné"
+        adresse = r.lieu.adresse if r.lieu else ""
+        u = r.user
+        lieux.setdefault((nom, adresse), []).append({
+            "objet": r.objet.nom if r.objet else "?",
+            "prenom": u.prenom if u else "", "nom": u.nom if u else "",
+            "email": u.email if u else "", "telephone": (u.telephone or "") if u else "",
+            "date_debut": r.date_debut, "date_fin": r.date_fin,
+        })
+    groups = [
+        {"lieu": nom, "adresse": adresse, "lignes": sorted(lignes, key=lambda l: (l["nom"].lower(), l["objet"].lower()))}
+        for (nom, adresse), lignes in sorted(lieux.items(), key=lambda kv: kv[0][0].lower())
+    ]
+    pdf = build_retraits_pdf(groups, booking.now_paris())
+    return Response(
+        content=pdf, media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="retraits.pdf"'},
+    )
 
 
 @router.post("/admin/reservations/{reservation_id}/avancer", response_model=ReservationRead)

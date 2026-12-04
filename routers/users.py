@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlmodel import Session, select
 from typing import List, Optional
@@ -7,9 +7,11 @@ from pydantic import BaseModel
 import os
 
 from database import get_session
+import hmac
 from models import User, Objet, UserObjetFavorisLink, UserObjetHistoriqueLink, Lieu, UserLieuLink, Notification
 from routers.objets import ObjetRead, objet_to_read
 from datetime import datetime
+from membership import credits_for, parse_type_adhesion, CREDITS_INITIAUX
 from auth import get_password_hash, create_access_token, verify_password, get_current_admin, get_current_user, ACCESS_TOKEN_EXPIRE_MINUTES
 
 router = APIRouter()
@@ -20,6 +22,10 @@ class UserCreate(BaseModel):
     email: str
     password: str
     association_id: Optional[int] = None
+    telephone: Optional[str] = None
+    type_adhesion: Optional[str] = None
+    # Vrai quand le mot de passe est généré (script d'inscription) : l'app invite à le changer.
+    password_temporaire: bool = False
 
 class UserRead(BaseModel):
     id: int
@@ -29,8 +35,11 @@ class UserRead(BaseModel):
     is_admin: bool
     is_point_relais: bool
     association_id: Optional[int] = None
-    credits: int = 100
-    # Vrai tant que le compte utilise le mot de passe initial (rappel sur l'accueil).
+    credits: int = CREDITS_INITIAUX
+    telephone: Optional[str] = None
+    type_adhesion: Optional[str] = None
+    created_at: Optional[datetime] = None
+    # Vrai tant que le compte utilise un mot de passe initial (rappel sur l'accueil).
     has_default_password: bool = False
 
     class Config:
@@ -74,8 +83,12 @@ def create_user(user: UserCreate, session: Session = Depends(get_session)):
         email=user.email,
         password_hash=hashed_password,
         is_admin=False,
-        association_id=user.association_id
+        association_id=user.association_id,
+        telephone=user.telephone,
+        type_adhesion=parse_type_adhesion(user.type_adhesion),
+        password_temporaire=user.password_temporaire,
     )
+    db_user.credits = credits_for(db_user.type_adhesion)
     session.add(db_user)
     session.commit()
     session.refresh(db_user)
@@ -103,7 +116,7 @@ MIN_PASSWORD_LENGTH = 6
 @router.get("/users/me", response_model=UserRead)
 def read_users_me(current_user: User = Depends(get_current_user)):
     data = UserRead.model_validate(current_user)
-    data.has_default_password = verify_password(DEFAULT_PASSWORD, current_user.password_hash)
+    data.has_default_password = current_user.password_temporaire or verify_password(DEFAULT_PASSWORD, current_user.password_hash)
     return data
 
 @router.put("/users/me/password")
@@ -118,7 +131,10 @@ def change_password(
         raise HTTPException(status_code=400, detail=f"Le mot de passe doit contenir au moins {MIN_PASSWORD_LENGTH} caractères")
     if payload.new_password == DEFAULT_PASSWORD:
         raise HTTPException(status_code=400, detail="Choisissez un mot de passe différent du mot de passe initial")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(status_code=400, detail="Choisissez un mot de passe différent de l'actuel")
     current_user.password_hash = get_password_hash(payload.new_password)
+    current_user.password_temporaire = False
     session.add(current_user)
     session.commit()
     return {"ok": True}
@@ -285,3 +301,115 @@ def remove_lieu_from_user(user_id: int, lieu_id: int, current_admin: User = Depe
     session.delete(link)
     session.commit()
     return {"message": "Lieu removed from user"}
+
+
+# --- Adhésions Yapla (appelé par scripts/inscriptions_mail.py) ---
+
+class AdhesionIn(BaseModel):
+    email: str
+    prenom: str
+    nom: str
+    telephone: Optional[str] = None
+    type_adhesion: Optional[str] = None   # "2 - Standard", "standard"…
+    adhesion_fin: Optional[datetime] = None
+    password: str                          # mot de passe temporaire, utilisé seulement à la création
+
+
+class AdhesionResult(BaseModel):
+    status: str  # "created" | "recredited"
+    email: str
+    credits: int
+    type_adhesion: Optional[str] = None
+
+
+@router.post("/integrations/adhesion", response_model=AdhesionResult)
+def register_adhesion(
+    body: AdhesionIn,
+    x_adhesion_key: Optional[str] = Header(default=None),
+    session: Session = Depends(get_session),
+):
+    """Nouvelle adhésion : crée le compte, ou, s'il existe déjà (réadhésion), remet ses crédits
+    au niveau de son type d'adhésion sans toucher à son mot de passe.
+    Protégé par la clé partagée ADHESION_API_KEY (en-tête X-Adhesion-Key)."""
+    expected = os.getenv("ADHESION_API_KEY")
+    if not expected or not x_adhesion_key or not hmac.compare_digest(x_adhesion_key, expected):
+        raise HTTPException(status_code=401, detail="Clé d'adhésion invalide")
+    if not body.nom.strip() or not body.prenom.strip():
+        raise HTTPException(status_code=422, detail="Nom et prénom obligatoires")
+
+    email = body.email.strip().lower()
+    type_adhesion = parse_type_adhesion(body.type_adhesion) or "standard"
+    user = session.exec(select(User).where(User.email == email)).first()
+
+    if user:
+        status_ = "recredited"
+        user.credits = credits_for(type_adhesion)
+        user.credits_reset_date = datetime.utcnow()
+        user.type_adhesion = type_adhesion
+        if body.telephone:
+            user.telephone = body.telephone
+    else:
+        status_ = "created"
+        user = User(
+            nom=body.nom.strip(), prenom=body.prenom.strip(), email=email,
+            password_hash=get_password_hash(body.password),
+            telephone=body.telephone, type_adhesion=type_adhesion,
+            password_temporaire=True, credits=credits_for(type_adhesion),
+            credits_reset_date=datetime.utcnow(),
+        )
+    user.adhesion_fin = body.adhesion_fin
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    return AdhesionResult(status=status_, email=user.email, credits=user.credits, type_adhesion=user.type_adhesion)
+
+
+# --- Admin : liste des membres et crédits ---
+
+class CreditsUpdate(BaseModel):
+    operation: str            # "ajouter" | "retirer" | "reset"
+    montant: Optional[int] = None  # requis pour ajouter/retirer ; pour reset : défaut 60
+
+
+@router.get("/admin/users", response_model=List[UserRead])
+def list_users_admin(
+    q: Optional[str] = None,
+    session: Session = Depends(get_session),
+    admin: User = Depends(get_current_admin),
+):
+    """Liste des membres (filtre optionnel sur nom, prénom ou email)."""
+    users = session.exec(select(User).order_by(User.nom, User.prenom)).all()
+    if q:
+        needle = q.strip().lower()
+        users = [u for u in users if needle in f"{u.prenom} {u.nom} {u.email}".lower()]
+    return users
+
+
+@router.post("/admin/users/{user_id}/credits", response_model=UserRead)
+def update_user_credits(
+    user_id: int,
+    body: CreditsUpdate,
+    session: Session = Depends(get_session),
+    admin: User = Depends(get_current_admin),
+):
+    """Ajoute, retire ou remet à zéro (60 par défaut) les crédits d'un membre."""
+    user = session.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    op = body.operation.lower()
+    if op in ("ajouter", "retirer"):
+        if body.montant is None or body.montant <= 0:
+            raise HTTPException(status_code=400, detail="montant (> 0) requis")
+        user.credits = user.credits + body.montant if op == "ajouter" else max(0, user.credits - body.montant)
+    elif op == "reset":
+        valeur = CREDITS_INITIAUX if body.montant is None else body.montant
+        if valeur < 0:
+            raise HTTPException(status_code=400, detail="montant invalide")
+        user.credits = valeur
+        user.credits_reset_date = datetime.utcnow()
+    else:
+        raise HTTPException(status_code=400, detail="operation doit être ajouter, retirer ou reset")
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    return user

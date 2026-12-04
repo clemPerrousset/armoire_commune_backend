@@ -152,3 +152,55 @@ def build_pdf(stats: Dict) -> bytes:
         _rows(pdf, [(l["nom"], l["reservations"]) for l in act["par_lieu"]])
 
     return bytes(pdf.output())
+
+
+def build_retraits_pdf(groups: List[Dict], generated_at) -> bytes:
+    """Récap des retraits à préparer : une page (au moins) par lieu, tableau avec colonne d'émargement."""
+    pdf = _Report(orientation="L", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=18)
+    if not groups:
+        pdf.add_page()
+        pdf.set_font("Helvetica", "B", 16)
+        pdf.set_text_color(*DARK)
+        pdf.cell(0, 10, _t("Aucune réservation en préparation"), new_x="LMARGIN", new_y="NEXT")
+    widths = (60, 50, 62, 32, 28, 45)  # total 277 mm (A4 paysage, marges 10)
+    heads = ("Objet", "Emprunteur", "Email", "Téléphone", "Retour avant", "Émargement")
+    for g in groups:
+        pdf.add_page()
+        pdf.set_font("Helvetica", "B", 18)
+        pdf.set_text_color(*DARK)
+        pdf.cell(0, 10, _t(f"Retraits - {g['lieu']}"), new_x="LMARGIN", new_y="NEXT")
+        pdf.set_font("Helvetica", "", 10)
+        pdf.set_text_color(*GREY)
+        sub = f"{g['adresse']} - " if g["adresse"] else ""
+        pdf.cell(0, 6, _t(f"{sub}{len(g['lignes'])} objet(s) - généré le {generated_at:%d/%m/%Y %H:%M}"),
+                 new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(3)
+
+        def header():
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.set_fill_color(*MINT)
+            pdf.set_text_color(255, 255, 255)
+            for w, h in zip(widths, heads):
+                pdf.cell(w, 8, _t(h), border=1, fill=True)
+            pdf.ln()
+
+        header()
+        pdf.set_text_color(40, 40, 40)
+        for l in g["lignes"]:
+            if pdf.get_y() + 12 > pdf.h - 18:
+                pdf.add_page()
+                header()
+                pdf.set_text_color(40, 40, 40)
+            pdf.set_font("Helvetica", "", 10)
+            cells = (
+                l["objet"], f"{l['prenom']} {l['nom']}".strip(), l["email"], l["telephone"],
+                l["date_fin"].strftime("%d/%m/%Y"), "",
+            )
+            for w, c in zip(widths, cells):
+                text = _t(c)
+                while text and pdf.get_string_width(text) > w - 2:  # tronque plutôt que déborder
+                    text = text[:-1]
+                pdf.cell(w, 12, text, border=1)
+            pdf.ln()
+    return bytes(pdf.output())

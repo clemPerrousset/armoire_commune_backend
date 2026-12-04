@@ -3,6 +3,7 @@ Configuration partagée pour tous les tests pytest.
 Un seul engine SQLite en mémoire, recréé à chaque test pour l'isolation.
 """
 import pytest
+from datetime import datetime
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine
 from sqlalchemy.pool import StaticPool
@@ -33,6 +34,14 @@ def _reset_dependency_overrides():
     for dep in list(app.dependency_overrides):
         if dep is not get_session:
             app.dependency_overrides.pop(dep, None)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_now(monkeypatch):
+    """Les tests utilisent des dates fixes (2023-2030) : on fige "maintenant" (mercredi 1er janvier
+    2020, 9h) pour que la clôture du mercredi 16h reste déterministe. Les tests de clôture le surchargent."""
+    import booking
+    monkeypatch.setattr(booking, "now_paris", lambda: datetime(2020, 1, 1, 9, 0))
 
 
 @pytest.fixture(name="session", autouse=False)

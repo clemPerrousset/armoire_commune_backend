@@ -58,7 +58,7 @@ def test_migrate_adds_missing_columns_and_backfills_default(old_schema_engine):
         row = conn.exec_driver_sql(
             "SELECT credits, credits_reset_date FROM user WHERE email = 'existing@example.com'"
         ).first()
-        assert row[0] == 100  # backfillé automatiquement par le DEFAULT SQLite
+        assert row[0] == 60  # backfillé par le DEFAULT SQLite puis fixé à 60 (migration unique credits_60_v1)
         assert row[1] is None  # pas de default déclaré -> reste NULL
 
 

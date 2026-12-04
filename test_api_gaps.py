@@ -228,14 +228,14 @@ def test_suppression_tag_inconnu_404(session):
 def test_credits_deduits_puis_rembourses(session):
     _, _, lieu, objet = _create_base_data(session)
     uh = _login("user@test.com", "user")
-    assert _credits(uh) == 100
+    assert _credits(uh) == 60
 
     res = client.post("/reservations", json=_body(objet, lieu, n=3), headers=uh).json()
-    assert _credits(uh) == 97
+    assert _credits(uh) == 57
 
     r = client.post(f"/reservations/{res['id']}/cancel", headers=uh)
     assert r.status_code == 200 and r.json()["credits_remboursés"] == 3
-    assert _credits(uh) == 100
+    assert _credits(uh) == 60
     assert client.get("/reservations/me", headers=uh).json() == []
 
 
@@ -284,7 +284,7 @@ def test_annulation_regles(session):
     client.post(f"/admin/reservations/{res['id']}/avancer", headers=ah)
     r = client.post(f"/reservations/{res['id']}/cancel", headers=uh)
     assert r.status_code == 400 and "retire" in r.json()["detail"]
-    assert _credits(uh) == 99  # pas de remboursement
+    assert _credits(uh) == 59  # pas de remboursement
 
 
 def test_admin_peut_annuler_pour_un_utilisateur(session):
@@ -292,7 +292,7 @@ def test_admin_peut_annuler_pour_un_utilisateur(session):
     uh, ah = _login("user@test.com", "user"), _login("admin@test.com", "admin")
     res = client.post("/reservations", json=_body(objet, lieu), headers=uh).json()
     assert client.post(f"/reservations/{res['id']}/cancel", headers=ah).status_code == 200
-    assert _credits(uh) == 100
+    assert _credits(uh) == 60
 
 
 def test_avancer_reservation_inconnue_404(session):
@@ -361,7 +361,7 @@ def test_reservation_dans_un_conge_est_prolongee_en_cascade(session):
     r = client.post("/reservations", json=_body(objet, lieu, n=2), headers=uh)
     assert r.status_code == 200
     assert r.json()["date_fin"] == "2030-01-30T22:00:00"
-    assert _credits(uh) == 98  # les semaines offertes ne coûtent rien
+    assert _credits(uh) == 58  # les semaines offertes ne coûtent rien
 
 
 # ---------------------------------------------------------------- migration, seed, démarrage

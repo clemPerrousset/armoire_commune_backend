@@ -44,6 +44,34 @@ Prérequis : `msmtp` configuré dans `/etc/msmtprc`. Test sans envoi : `sudo bas
 0 7 * * * cd /home/ubuntu/armoire_commune/armoire_commune_backend && bash scripts/health_report.sh destinataire@exemple.fr >> ../db_backups/health.log 2>&1
 ```
 
+### Inscription automatique des adhérents (mails Yapla)
+
+`scripts/inscriptions_mail.py` lit les mails « InfosAdhesionApp » de la boîte contact (dossier Gmail `Numérique/Adhésion`) et appelle `POST /integrations/adhesion` pour chacun :
+
+| Situation | Effet |
+|---|---|
+| Adresse inconnue | **Création du compte** (prénom, nom, email, téléphone, type d'adhésion), mot de passe temporaire `PrénomJourMois` (ex. `Clement0412` pour une adhésion un 4 décembre) |
+| Adresse déjà connue (réadhésion) | **Recrédit** : crédits remis à 60 (0 pour Ateliers / Soutien), type et téléphone mis à jour, mot de passe inchangé |
+
+Le mail doit contenir, une valeur par ligne : prénom, nom (**obligatoires** : sans eux le mail reste en place et est signalé), email, téléphone, date de fin, type d'adhésion, date d'adhésion. Le « mot de passe temporaire » écrit dans le mail Yapla n'est pas lu : c'est le script qui génère `PrénomJourMois` (accents retirés, date d'adhésion). **Le texte envoyé à l'adhérent doit donner la même règle** pour qu'il puisse se connecter.
+
+| Type Yapla | Droits | Crédits |
+|---|---|---|
+| 1 - Solidaire | complets | 60 |
+| 2 - Standard | complets | 60 |
+| 3 - Bienfaiteur·ice / Structure | complets | 60 |
+| 4 - Ateliers / Soutien | application accessible, pas d'emprunt | 0 |
+
+Configuration : `ADHESION_API_KEY` dans le `.env` du backend **et** dans l'environnement du script (voir l'en-tête du script pour `MAIL_USER`, `MAIL_PASS`, `API_URL`…). Test sans rien écrire : `python3 scripts/inscriptions_mail.py --dry-run`.
+
+Cron à la fréquence maximale (toutes les minutes ; `flock` évite deux exécutions simultanées) :
+
+```cron
+* * * * * cd /home/ubuntu/armoire_commune/armoire_commune_backend && set -a && . ./.env.inscriptions && set +a && flock -n /tmp/inscriptions_mail.lock /usr/bin/python3 scripts/inscriptions_mail.py >> ../db_backups/inscriptions.log 2>&1
+```
+
+(`.env.inscriptions` contient `MAIL_USER`, `MAIL_PASS`, `ADHESION_API_KEY`, `API_URL=http://localhost`.) Pensez à **remplacer l'ancienne ligne de crontab** du serveur par celle-ci.
+
 ### Développement local
 
 ```bash
@@ -62,6 +90,7 @@ La documentation interactive est disponible sur `/docs`.
 - **Retrait** : jeudi ou vendredi au point relais
 - **Retour** : lundi, mardi ou mercredi de la semaine suivante
 - **Durée** : 1, 2 ou 3 semaines (le champ `nb_semaines` est obligatoire)
+- **Clôture : on peut réserver un jeudi jusqu'au mercredi 16h (heure de Paris) qui le précède.** Après le mercredi 16h, le jeudi du lendemain n'est plus réservable (erreur 400) ; le premier jeudi disponible est celui de la semaine suivante. `GET /objets?available=true` suit la même règle quand `date_check` est omis.
 - `date_debut` est automatiquement ajustée au **prochain jeudi**
 - `date_fin` est automatiquement calculée : mercredi à 22h00 de la dernière semaine
 
@@ -95,6 +124,7 @@ Fichiers de tests :
 - `test_reservations.py` — cycle jeudi, multi-semaines, chevauchement, annulation, historique, filtres admin
 - `test_late_returns.py` — gestion des retards (extension / alerte)
 - `test_auth.py`, `test_favoris.py`, `test_historique.py`, `test_lieux.py`, `test_tags.py`, `test_point_relais.py`, `test_super_promote.py`
+- `test_nouveautes.py` — clôture mercredi 16h, adhésions (création/recrédit), crédits admin, emprunteur + PDF, événements, parsing du mail Yapla
 - `test_migrate.py` — migration additive (colonnes manquantes ajoutées + backfill du DEFAULT, idempotence)
 
 ---
@@ -117,7 +147,11 @@ curl -X POST "http://127.0.0.1:8000/auth/login" \
   -d "username=jean@exemple.com&password=monPass"
 ```
 
+`POST /auth/signup` reste disponible (champs optionnels `telephone`, `type_adhesion`, `password_temporaire`), mais l'application n'y mène plus : l'inscription passe par l'adhésion Yapla (voir plus haut).
+
 ### Profil utilisateur
+
+`GET /users/me` renvoie aussi `telephone`, `type_adhesion`, `created_at` (date de création du compte) et `has_default_password` (vrai tant que le mot de passe généré à l'inscription — ou l'ancien `123456` — n'a pas été changé).
 
 ```bash
 curl "http://127.0.0.1:8000/users/me" -H "Authorization: Bearer TOKEN"
@@ -248,6 +282,47 @@ curl -X POST "http://127.0.0.1:8000/admin/users/super-list-admins" \
   -d '{"password":"SUPER_USER_PASSWORD"}'
 ```
 
+### Crédits (admin)
+
+Chaque adhérent démarre avec **60 crédits** (1 crédit = 1 semaine ; 0 pour « Ateliers / Soutien »). Au déploiement, une migration unique (`credits_60_v1`, voir `migrate.py`) remet tous les comptes existants à 60.
+
+```bash
+# Chercher un membre (nom, prénom ou email)
+curl "http://127.0.0.1:8000/admin/users?q=dupont" -H "Authorization: Bearer TOKEN_ADMIN"
+
+# Ajouter / retirer / remettre à 60 (ou à `montant`) les crédits d'un membre
+curl -X POST "http://127.0.0.1:8000/admin/users/2/credits" -H "Authorization: Bearer TOKEN_ADMIN"   -H "Content-Type: application/json" -d '{"operation":"ajouter","montant":5}'
+curl -X POST "http://127.0.0.1:8000/admin/users/2/credits" -H "Authorization: Bearer TOKEN_ADMIN"   -H "Content-Type: application/json" -d '{"operation":"retirer","montant":3}'
+curl -X POST "http://127.0.0.1:8000/admin/users/2/credits" -H "Authorization: Bearer TOKEN_ADMIN"   -H "Content-Type: application/json" -d '{"operation":"reset"}'
+```
+
+### Retraits : emprunteurs et PDF (admin)
+
+`GET /admin/reservations` renvoie pour chaque réservation l'emprunteur (`user` : prénom, nom, email, téléphone) pour pouvoir le contacter.
+
+```bash
+# PDF des réservations « en préparation » : une page par lieu de retrait, tableau
+# (objet, emprunteur, email, téléphone, retour avant) avec colonne d'émargement vide
+curl -o retraits.pdf "http://127.0.0.1:8000/admin/reservations/retraits.pdf" -H "Authorization: Bearer TOKEN_ADMIN"
+```
+
+### Événements
+
+```bash
+curl "http://127.0.0.1:8000/evenements"                      # à venir (champ `inscrit` si connecté)
+curl -X POST ".../evenements/1/inscription" -H "Authorization: Bearer TOKEN"   # « Je suis inscrit » (déclaratif)
+curl -X DELETE ".../evenements/1/inscription" -H "Authorization: Bearer TOKEN" # « Me désinscrire » → liste à vérifier
+
+# Admin
+curl -X POST ".../admin/evenements" -H "Authorization: Bearer TOKEN_ADMIN" -H "Content-Type: application/json"   -d '{"titre":"Atelier","adresse":"Dijon","date_debut":"2026-12-10T18:30:00","description":"…","url_yapla":"https://…"}'
+curl -X POST ".../admin/evenements/1/image" -H "Authorization: Bearer TOKEN_ADMIN" -F "file=@photo.jpg"
+curl ".../admin/evenements/desinscriptions" -H "Authorization: Bearer TOKEN_ADMIN"                 # désinscriptions à vérifier
+curl -X POST ".../admin/evenements/desinscriptions/3/traiter" -H "Authorization: Bearer TOKEN_ADMIN" # remboursement fait
+curl ".../admin/evenements/1/inscrits" -H "Authorization: Bearer TOKEN_ADMIN"                       # inscrits déclarés
+```
+
+Les inscriptions sont **déclaratives** (aucun lien avec Yapla) : une désinscription n'annule rien côté Yapla, elle place la personne dans la liste « désinscription à vérifier » pour que l'équipe rembourse manuellement puis marque la ligne comme traitée.
+
 ### Cycle de statut d'une réservation
 
 ```
@@ -341,6 +416,16 @@ curl -X POST "http://127.0.0.1:8000/objets/1/retourner?lieu_id=1" \
 | `alert` | bool | True = retard avec conflit de réservation |
 | `tag_id` | int? | Catégorie |
 | `current_lieu_id` | int? | Localisation physique actuelle |
+
+### User (champs ajoutés)
+| Champ | Type | Description |
+|---|---|---|
+| `telephone` | str? | Récupéré du mail d'adhésion |
+| `type_adhesion` | str? | `solidaire` / `standard` / `bienfaiteur` / `soutien` |
+| `adhesion_fin` | datetime? | Fin d'adhésion |
+| `password_temporaire` | bool | Vrai jusqu'au premier changement de mot de passe |
+| `credits` | int | 60 par défaut |
+| `created_at` | datetime | Création du compte |
 
 ### Reservation
 | Champ | Type | Description |
