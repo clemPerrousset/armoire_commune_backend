@@ -544,6 +544,69 @@ def list_objets_en_retard(
     return [objet_to_read(o, True) for o in session.exec(select(Objet).where(Objet.id.in_(objet_ids))).all()]
 
 
+# --- Catalogue PDF (rangement) ---
+
+CATEGORIE_AUCUNE = "Sans catégorie"
+
+
+def _etat_objet(obj: Objet, en_cours_ids: set) -> str:
+    if not obj.disponibilite_globale:
+        return "Maintenance"
+    if obj.id in en_cours_ids:
+        return "Emprunté"
+    return "Disponible"
+
+
+def build_catalogue_groups(session: Session) -> List[dict]:
+    """Objets regroupés par catégorie principale : chaque objet apparaît dans UN seul groupe
+    (tag principal, sinon première catégorie par ordre alphabétique, sinon « Sans catégorie »).
+    Les autres catégories sont rappelées dans `autres_categories`."""
+    en_cours_ids = {
+        rid for rid in session.exec(
+            select(Reservation.objet_id).where(Reservation.status.in_(STATUTS_BLOQUANTS))
+        ).all() if rid
+    }
+    groups: dict = {}
+    vus = set()
+    for obj in session.exec(select(Objet)).all():
+        if obj.id in vus:
+            continue
+        vus.add(obj.id)
+        tags = sorted({t.id: t for t in ([obj.tag] if obj.tag else []) + list(obj.tags)}.values(),
+                      key=lambda t: t.nom.lower())
+        principal = obj.tag or (tags[0] if tags else None)
+        nom_groupe = principal.nom if principal else CATEGORIE_AUCUNE
+        groups.setdefault(nom_groupe, []).append({
+            "nom": obj.nom,
+            "stockage": obj.stockage or "",
+            "lieu": obj.current_lieu.nom if obj.current_lieu else "",
+            "etat": _etat_objet(obj, en_cours_ids),
+            "description": (obj.description or "").strip(),
+            "autres_categories": [t.nom for t in tags if principal and t.id != principal.id],
+        })
+    ordre = sorted(groups, key=lambda n: (n == CATEGORIE_AUCUNE, n.lower()))
+    return [
+        {"nom": n, "objets": sorted(groups[n], key=lambda o: (o["stockage"] == "", o["stockage"].lower(), o["nom"].lower()))}
+        for n in ordre
+    ]
+
+
+@router.get("/admin/objets/catalogue.pdf")
+def catalogue_pdf(
+    session: Session = Depends(get_session),
+    admin: User = Depends(get_current_admin)
+):
+    """PDF de tous les objets de la bibliothèque, classés par catégorie puis par emplacement de stockage."""
+    from fastapi.responses import Response
+    from pdf_report import build_catalogue_pdf
+
+    pdf = build_catalogue_pdf(build_catalogue_groups(session), booking.now_paris())
+    return Response(
+        content=pdf, media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="catalogue-objets.pdf"'},
+    )
+
+
 # --- Objets en maintenance ---
 
 @router.get("/admin/objets/maintenance", response_model=List[ObjetRead])

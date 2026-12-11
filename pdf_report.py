@@ -217,3 +217,77 @@ def build_retraits_pdf(groups: List[Dict], generated_at) -> bytes:
                 pdf.cell(w, 12, text, border=1)
             pdf.ln()
     return bytes(pdf.output())
+
+
+def build_catalogue_pdf(categories: List[Dict], generated_at) -> bytes:
+    """Catalogue complet des objets, un bloc par catégorie (chaque objet n'apparaît qu'une fois).
+
+    `categories` : [{"nom": str, "objets": [{"nom", "stockage", "lieu", "etat", "description", "autres_categories"}]}]
+    Les colonnes « Emplacement » et « Lieu actuel » servent au rangement physique.
+    """
+    total = sum(len(c["objets"]) for c in categories)
+    pdf = _Report(orientation="L", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=18)
+    pdf.add_page()
+
+    pdf.set_font("Helvetica", "B", 20)
+    pdf.set_text_color(*DARK)
+    pdf.cell(0, 12, _t("L'Armoire Commune - Catalogue des objets"), new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 11)
+    pdf.set_text_color(*GREY)
+    pdf.cell(0, 7, _t(f"{total} objet(s) - généré le {generated_at:%d/%m/%Y %H:%M}"), new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(2)
+
+    if not total:
+        pdf.set_font("Helvetica", "B", 14)
+        pdf.set_text_color(*DARK)
+        pdf.cell(0, 10, _t("Aucun objet au catalogue"), new_x="LMARGIN", new_y="NEXT")
+        return bytes(pdf.output())
+
+    # Sommaire : nombre d'objets par catégorie
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.set_text_color(*DARK)
+    pdf.cell(0, 8, _t("Sommaire"), new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(40, 40, 40)
+    for c in categories:
+        pdf.set_font("Helvetica", "", 10)
+        pdf.cell(100, 6, _t(c["nom"]))
+        pdf.cell(20, 6, _t(len(c["objets"])), align="R", new_x="LMARGIN", new_y="NEXT")
+
+    widths = (62, 24, 46, 28, 117)  # total 277 mm (A4 paysage, marges 10)
+    heads = ("Objet", "Emplacement", "Lieu actuel", "État", "Description / autres catégories")
+
+    def header():
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.set_fill_color(*MINT)
+        pdf.set_text_color(255, 255, 255)
+        for w, h in zip(widths, heads):
+            pdf.cell(w, 8, _t(h), border=1, fill=True)
+        pdf.ln()
+
+    for c in categories:
+        pdf.add_page()
+        pdf.set_font("Helvetica", "B", 16)
+        pdf.set_text_color(*DARK)
+        pdf.cell(0, 10, _t(f"{c['nom']} ({len(c['objets'])})"), new_x="LMARGIN", new_y="NEXT")
+        header()
+        for o in c["objets"]:
+            if pdf.get_y() + 9 > pdf.h - 18:
+                pdf.add_page()
+                pdf.set_font("Helvetica", "B", 16)
+                pdf.set_text_color(*DARK)
+                pdf.cell(0, 10, _t(f"{c['nom']} (suite)"), new_x="LMARGIN", new_y="NEXT")
+                header()
+            pdf.set_text_color(40, 40, 40)
+            pdf.set_font("Helvetica", "", 9)
+            detail = o["description"]
+            if o["autres_categories"]:
+                detail = f"[{', '.join(o['autres_categories'])}] {detail}".strip()
+            cells = (o["nom"], o["stockage"], o["lieu"], o["etat"], detail)
+            for w, text in zip(widths, cells):
+                text = _t(text).replace("\n", " ")
+                while text and pdf.get_string_width(text) > w - 2:  # tronque plutôt que déborder
+                    text = text[:-1]
+                pdf.cell(w, 9, text, border=1)
+            pdf.ln()
+    return bytes(pdf.output())
