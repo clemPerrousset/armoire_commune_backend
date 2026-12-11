@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlmodel import Session, select
 
 import booking
-from auth import get_current_admin, get_current_user, get_current_user_optional
+from auth import get_current_admin, get_current_point_relais, get_current_user, get_current_user_optional
 from database import get_session
 from models import (
     Evenement, EvenementInscription, Lieu, User,
@@ -116,6 +116,23 @@ def list_evenements(
     ).all()
     mine = _inscrit_ids(session, current_user)
     return [_read(e, e.id in mine) for e in events]
+
+
+@router.get("/point-relais/evenements", response_model=List[EvenementRead])
+def list_evenements_point_relais(
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_point_relais),
+):
+    """Événements à venir rattachés aux lieux du compte. Liste vide sans lieu."""
+    lieu_ids = {lieu.id for lieu in current_user.lieux}
+    if not lieu_ids:
+        return []
+    today = booking.now_paris().replace(hour=0, minute=0, second=0, microsecond=0)
+    events = session.exec(
+        select(Evenement).where(Evenement.date_debut >= today, Evenement.lieu_id.in_(lieu_ids))
+        .order_by(Evenement.date_debut)
+    ).all()
+    return [_read(e) for e in events]
 
 
 @router.get("/evenements/{evenement_id}", response_model=EvenementRead)
