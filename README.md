@@ -39,9 +39,12 @@ Coût négligeable pour une base de cette taille (quelques ms, quelques Ko/backu
 - `reservations` : réservations **terminées ou annulées** dont la date de fin a plus de 3 ans.
 - `users` : membres dont `adhesion_fin` a plus de 3 ans. Épargnés : admins, comptes sans `adhesion_fin`, membres avec une réservation en cours. Favoris, historique, lieux, notifications et inscriptions sont supprimés ; leurs réservations restantes sont détachées (`user_id` NULL), comme pour `super-delete`.
 
-Test sans rien supprimer : `python3 scripts/purge_rgpd.py users --dry-run`. Les statistiques sont calculées depuis les réservations : elles ne couvrent donc plus que les 3 dernières années. Les sauvegardes gardent 7 jours : les données purgées y disparaissent ensuite.
+- `prevenir` : mail de préavis aux membres que la prochaine purge `users` supprimera (7 jours plus tard avec des crons hebdomadaires). Même connexion SMTP que le script d'inscription (`MAIL_USER`, `MAIL_PASS` : charger `/home/ubuntu/.inscriptions.env`). Se réadhérer avant la date suffit à garder son compte. `--rattrapage` (une seule fois) prévient aussi ceux déjà au-delà de 3 ans.
+
+Test sans rien supprimer ni envoyer : `python3 scripts/purge_rgpd.py users --dry-run` (idem `prevenir`). Les statistiques sont calculées depuis les réservations : elles ne couvrent donc plus que les 3 dernières années. Les sauvegardes gardent 7 jours : les données purgées y disparaissent ensuite.
 
 ```cron
+0 3 * * 0 cd /home/ubuntu/armoire_commune/armoire_commune_backend && set -a && . /home/ubuntu/.inscriptions.env && set +a && /usr/bin/python3 scripts/purge_rgpd.py prevenir >> ../db_backups/purge.log 2>&1
 0 4 * * 0 cd /home/ubuntu/armoire_commune/armoire_commune_backend && /usr/bin/python3 scripts/purge_rgpd.py reservations >> ../db_backups/purge.log 2>&1
 5 4 * * 0 cd /home/ubuntu/armoire_commune/armoire_commune_backend && /usr/bin/python3 scripts/purge_rgpd.py users >> ../db_backups/purge.log 2>&1
 ```
