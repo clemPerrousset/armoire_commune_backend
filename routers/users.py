@@ -28,6 +28,18 @@ class UserCreate(BaseModel):
     # Vrai quand le mot de passe est généré (script d'inscription) : l'app invite à le changer.
     password_temporaire: bool = False
 
+class LieuRef(BaseModel):
+    id: int
+    nom: str
+
+    class Config:
+        from_attributes = True
+
+class PointRelaisCreate(BaseModel):
+    email: str
+    password: str
+    lieu_id: int
+
 class UserRead(BaseModel):
     id: int
     nom: str
@@ -42,6 +54,8 @@ class UserRead(BaseModel):
     created_at: Optional[datetime] = None
     # Vrai tant que le compte utilise un mot de passe initial (rappel sur l'accueil).
     has_default_password: bool = False
+    # Lieux rattachés au compte (point relais) ; vide pour un adhérent ou un admin ordinaire.
+    lieux: List[LieuRef] = []
 
     class Config:
         from_attributes = True
@@ -267,6 +281,30 @@ def promote_user_point_relais(user_id: int, is_point_relais: bool, current_admin
     session.add(user)
     session.commit()
     return {"message": f"User {user.email} point relais status set to {is_point_relais}"}
+
+@router.post("/admin/point-relais", response_model=UserRead)
+def create_point_relais(body: PointRelaisCreate, current_admin: User = Depends(get_current_admin), session: Session = Depends(get_session)):
+    """Crée un compte point relais lié à un lieu (réservé aux admins)."""
+    email = body.email.strip()
+    if not email:
+        raise HTTPException(status_code=400, detail="Email obligatoire")
+    if len(body.password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Le mot de passe doit faire au moins {MIN_PASSWORD_LENGTH} caractères")
+    lieu = session.get(Lieu, body.lieu_id)
+    if not lieu:
+        raise HTTPException(status_code=404, detail="Lieu not found")
+    if session.exec(select(User).where(User.email == email)).first():
+        raise HTTPException(status_code=409, detail="Email already registered")
+    user = User(
+        nom=lieu.nom, prenom="Point relais", email=email,
+        password_hash=get_password_hash(body.password),
+        is_admin=False, is_point_relais=True,
+    )
+    user.lieux = [lieu]
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    return _user_read(user)
 
 @router.post("/admin/users/super-promote")
 def promote_user_super(
