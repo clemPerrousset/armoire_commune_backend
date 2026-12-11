@@ -32,6 +32,20 @@ Un script de sauvegarde à chaud (`scripts/backup_db.py`, via `sqlite3.Connectio
 
 Coût négligeable pour une base de cette taille (quelques ms, quelques Ko/backup).
 
+### Purges RGPD (conservation 3 ans)
+
+`scripts/purge_rgpd.py` supprime les données de plus de 3 ans (durée annoncée dans la politique de confidentialité de l'app). Deux tâches, une ligne de crontab chacune :
+
+- `reservations` : réservations **terminées ou annulées** dont la date de fin a plus de 3 ans.
+- `users` : membres dont `adhesion_fin` a plus de 3 ans. Épargnés : admins, comptes sans `adhesion_fin`, membres avec une réservation en cours. Favoris, historique, lieux, notifications et inscriptions sont supprimés ; leurs réservations restantes sont détachées (`user_id` NULL), comme pour `super-delete`.
+
+Test sans rien supprimer : `python3 scripts/purge_rgpd.py users --dry-run`. Les statistiques sont calculées depuis les réservations : elles ne couvrent donc plus que les 3 dernières années. Les sauvegardes gardent 7 jours : les données purgées y disparaissent ensuite.
+
+```cron
+0 4 * * 0 cd /home/ubuntu/armoire_commune/armoire_commune_backend && /usr/bin/python3 scripts/purge_rgpd.py reservations >> ../db_backups/purge.log 2>&1
+5 4 * * 0 cd /home/ubuntu/armoire_commune/armoire_commune_backend && /usr/bin/python3 scripts/purge_rgpd.py users >> ../db_backups/purge.log 2>&1
+```
+
 ### Rapport de santé quotidien (mail)
 
 `scripts/health_report.sh` vérifie le démon Docker, le conteneur, la réponse HTTP, que `DATABASE_URL` pointe bien dans `/data`, le contenu de la base, la fraîcheur des backups, disque/RAM et les erreurs applicatives des dernières 24h. Le sujet du mail passe en `ALERTE` dès qu'un point est KO.
