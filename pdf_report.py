@@ -265,6 +265,15 @@ def _photo(path, max_px: int = 450):
         return None
 
 
+def _qr_png(objet_id: int) -> io.BytesIO:
+    """QR code de l'objet (format lu par le scanner de l'app : armoirecommune://objet/{id})."""
+    import segno
+    buf = io.BytesIO()
+    segno.make(f"armoirecommune://objet/{objet_id}", error="m").save(buf, kind="png", scale=8, border=1)
+    buf.seek(0)
+    return buf
+
+
 def build_catalogue_pdf(categories: List[Dict], generated_at=None) -> bytes:
     """Catalogue visuel : une section par catégorie, grille 3 x 3 (photo + nom) par page, logo en en-tête.
 
@@ -315,17 +324,21 @@ def build_catalogue_pdf(categories: List[Dict], generated_at=None) -> bytes:
                         continue
                     o = chunk[idx]
                     photo = _photo(o.get("image_path"))
-                    box_w, box_h = cell_w - 2 * pad, img_h
+                    qr_size = 18.0
+                    has_qr = o.get("id") is not None
+                    box_w, box_h = cell_w - 2 * pad - (qr_size + 2 if has_qr else 0), img_h
                     if photo:
                         buf, (iw, ih) = photo
                         ratio = min(box_w / iw, box_h / ih)
                         w, h = iw * ratio, ih * ratio
-                        pdf.image(buf, x=x + (cell_w - w) / 2, y=y + pad + (box_h - h) / 2, w=w, h=h)
+                        pdf.image(buf, x=x + pad + (box_w - w) / 2, y=y + pad + (box_h - h) / 2, w=w, h=h)
                     else:
                         pdf.set_font("Helvetica", "I", 8)
                         pdf.set_text_color(*GREY)
                         pdf.set_xy(x + pad, y + pad + box_h / 2 - 2)
                         pdf.cell(box_w, 4, _t("Pas de photo"), align="C")
+                    if has_qr:
+                        pdf.image(_qr_png(o["id"]), x=x + cell_w - pad - qr_size, y=y + pad, w=qr_size, h=qr_size)
                     pdf.set_font("Helvetica", "", 9)
                     pdf.set_text_color(40, 40, 40)
                     nom = _t(o["nom"])

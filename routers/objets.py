@@ -577,6 +577,7 @@ def build_catalogue_groups(session: Session) -> List[dict]:
         principal = obj.tag or (tags[0] if tags else None)
         nom_groupe = principal.nom if principal else CATEGORIE_AUCUNE
         groups.setdefault(nom_groupe, []).append({
+            "id": obj.id,
             "nom": obj.nom,
             "image_path": os.path.join(IMAGE_DIR, os.path.basename(obj.image)) if obj.image else None,
             "stockage": obj.stockage or "",
@@ -625,6 +626,7 @@ def list_objets_en_maintenance(
 @router.post("/objets/{objet_id}/scan", response_model=ScanResult)
 def scan_objet(
     objet_id: int,
+    apercu: bool = False,
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_point_relais)
 ):
@@ -638,6 +640,10 @@ def scan_objet(
     uniquement pour les réservations rattachées à l'un de ses lieux. La mise
     à disposition, la remise en service après maintenance et le passage en
     vérification restent réservés aux admins.
+
+    Avec `?apercu=true`, toutes les vérifications sont faites mais rien n'est
+    modifié : la réponse décrit la transition qui serait appliquée (pour que
+    l'app demande confirmation avant de scanner pour de bon).
     """
     obj = session.get(Objet, objet_id)
     if not obj:
@@ -650,9 +656,10 @@ def scan_objet(
         if not obj.disponibilite_globale:
             if not current_user.is_admin:
                 raise HTTPException(status_code=403, detail="La remise en service est réservée à un administrateur")
-            obj.disponibilite_globale = True
-            session.add(obj)
-            session.commit()
+            if not apercu:
+                obj.disponibilite_globale = True
+                session.add(obj)
+                session.commit()
             return ScanResult(
                 objet_id=objet_id,
                 objet_nom=obj.nom,
@@ -684,6 +691,15 @@ def scan_objet(
         raise HTTPException(status_code=400, detail=MSG_CONGE_RETRAIT)
 
     nouveau_statut = STATUT_SUIVANT[ancien_statut]
+    if apercu:
+        return ScanResult(
+            objet_id=objet_id,
+            objet_nom=obj.nom,
+            ancien_statut=ancien_statut,
+            nouveau_statut=nouveau_statut,
+            reservation_id=reservation.id,
+            verification_requise=(nouveau_statut == "en_verification"),
+        )
     reservation.status = nouveau_statut
     session.add(reservation)
 

@@ -396,16 +396,8 @@ def retraits_pdf(
     )
 
 
-@router.post("/admin/reservations/{reservation_id}/avancer", response_model=ReservationRead)
-def avancer_reservation(
-    reservation_id: int,
-    session: Session = Depends(get_session),
-    admin: User = Depends(get_current_admin)
-):
-    """Fait passer la réservation à l'étape suivante (équivalent d'un scan QR, sans QR)."""
-    res = session.get(Reservation, reservation_id)
-    if not res:
-        raise HTTPException(status_code=404, detail="Réservation introuvable")
+def _avancer(session: Session, res: Reservation) -> Reservation:
+    """Fait passer la réservation à l'étape suivante et met à jour la localisation de l'objet."""
     if res.status not in STATUT_SUIVANT:
         raise HTTPException(status_code=400, detail=f"Statut '{res.status}' ne peut pas être avancé")
 
@@ -427,6 +419,38 @@ def avancer_reservation(
     session.commit()
     session.refresh(res)
     return res
+
+
+@router.post("/admin/reservations/{reservation_id}/avancer", response_model=ReservationRead)
+def avancer_reservation(
+    reservation_id: int,
+    session: Session = Depends(get_session),
+    admin: User = Depends(get_current_admin)
+):
+    """Fait passer la réservation à l'étape suivante (équivalent d'un scan QR, sans QR)."""
+    res = session.get(Reservation, reservation_id)
+    if not res:
+        raise HTTPException(status_code=404, detail="Réservation introuvable")
+    return _avancer(session, res)
+
+
+@router.post("/point-relais/reservations/{reservation_id}/avancer", response_model=ReservationRead)
+def avancer_reservation_point_relais(
+    reservation_id: int,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_point_relais),
+):
+    """Équivalent du scan QR depuis la liste : un point relais ne peut faire avancer que le retrait
+    (mis_a_disposition → retire) et la restitution (retire → restitue), pour les réservations de ses lieux."""
+    res = session.get(Reservation, reservation_id)
+    if not res:
+        raise HTTPException(status_code=404, detail="Réservation introuvable")
+    if not current_user.is_admin:
+        if res.status not in ("mis_a_disposition", "retire"):
+            raise HTTPException(status_code=403, detail="Cette étape doit être effectuée par un administrateur")
+        if res.lieu_id not in {lieu.id for lieu in current_user.lieux}:
+            raise HTTPException(status_code=403, detail="Ce lieu n'est pas assigné à ce point relais")
+    return _avancer(session, res)
 
 
 @router.post("/admin/reservations/check-late")

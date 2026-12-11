@@ -71,6 +71,21 @@ def test_scan_cycle_complet_admin(session):
     assert client.post(f"/objets/{objet.id}/scan", headers=ah).status_code == 400
 
 
+def test_scan_apercu_ne_modifie_rien(session):
+    admin, user, lieu, objet = _create_base_data(session)
+    uh, ah = _login("user@test.com", "user"), _login("admin@test.com", "admin")
+    _reserve(uh, lieu, objet)
+
+    for _ in range(2):  # idempotent : le statut ne bouge jamais
+        r = client.post(f"/objets/{objet.id}/scan?apercu=true", headers=ah)
+        assert r.status_code == 200, r.text
+        assert (r.json()["ancien_statut"], r.json()["nouveau_statut"]) == ("en_preparation", "mis_a_disposition")
+
+    # Le vrai scan applique bien la transition annoncée par l'aperçu
+    r = client.post(f"/objets/{objet.id}/scan", headers=ah)
+    assert (r.json()["ancien_statut"], r.json()["nouveau_statut"]) == ("en_preparation", "mis_a_disposition")
+
+
 def test_scan_permissions_point_relais(session):
     admin, user, lieu, objet = _create_base_data(session)
     uh, ah = _login("user@test.com", "user"), _login("admin@test.com", "admin")
@@ -404,3 +419,38 @@ def test_upload_image_consommable(session, monkeypatch, tmp_path):
     assert r.status_code == 200
     assert r.json()["image_url"] == f"/images/consommable_{cons['id']}.jpg"
     assert (tmp_path / f"consommable_{cons['id']}.jpg").exists()
+
+
+# ------------------------------------------- avancer depuis la liste (point relais)
+
+def test_avancer_point_relais_depuis_liste(session):
+    admin, user, lieu, objet = _create_base_data(session)
+    uh, ah = _login("user@test.com", "user"), _login("admin@test.com", "admin")
+    res = _reserve(uh, lieu, objet)
+    rid = res["id"]
+    autre = Lieu(nom="Autre", adresse="x", lat=0, long=0)
+    session.add(autre)
+    session.commit()
+    session.refresh(autre)
+    ph = _point_relais(session, "pr_liste@test.com", [lieu])
+    ph_autre = _point_relais(session, "pr_autre@test.com", [autre])
+    url = f"/point-relais/reservations/{rid}/avancer"
+
+    # en_preparation : réservé admin
+    assert client.post(url, headers=ph).status_code == 403
+    assert client.post(f"/admin/reservations/{rid}/avancer", headers=ah).status_code == 200  # -> mis_a_disposition
+
+    # autre lieu refusé, utilisateur simple refusé
+    assert client.post(url, headers=ph_autre).status_code == 403
+    assert client.post(url, headers=uh).status_code in (401, 403)
+
+    r = client.post(url, headers=ph)  # retrait
+    assert r.status_code == 200 and r.json()["status"] == "retire"
+    assert _current_lieu(session, objet.id) is None
+    r = client.post(url, headers=ph)  # restitution
+    assert r.status_code == 200 and r.json()["status"] == "restitue"
+    assert _current_lieu(session, objet.id) == lieu.id
+
+    # restitue -> en_verification : réservé admin
+    assert client.post(url, headers=ph).status_code == 403
+    assert client.post("/point-relais/reservations/99999/avancer", headers=ph).status_code == 404

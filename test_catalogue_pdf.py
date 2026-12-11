@@ -1,4 +1,5 @@
 """PDF du catalogue : un objet n'apparaît qu'une fois, même avec plusieurs catégories."""
+import pytest
 from sqlmodel import Session
 from test_reservations import _create_base_data, _login, client
 from models import Tag
@@ -44,3 +45,12 @@ def test_catalogue_pdf_vide(session):
     ah = _login("admin@test.com", "admin")
     r = client.get("/admin/objets/catalogue.pdf", headers=ah)
     assert r.status_code == 200 and r.content[:4] == b"%PDF"
+
+
+def test_catalogue_pdf_contient_un_qr_par_objet(session):
+    from pdf_report import build_catalogue_pdf
+    pymupdf = pytest.importorskip("pymupdf")
+    objets = [{"id": i, "nom": f"Objet {i}", "image_path": None} for i in (1, 2, 3)]
+    pdf = build_catalogue_pdf([{"nom": "Test", "objets": objets}])
+    nb = lambda data: len(pymupdf.open(stream=data, filetype="pdf")[0].get_images())
+    assert nb(pdf) - nb(build_catalogue_pdf([])) == 3  # 3 QR, hors logo d'en-tête
