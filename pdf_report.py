@@ -1,7 +1,10 @@
 """Rapport PDF des statistiques (fpdf2, polices de base : texte en latin-1)."""
+import io
+import os
 from typing import Dict, List
 
 from fpdf import FPDF
+from PIL import Image
 
 MINT = (16, 185, 129)
 DARK = (6, 95, 70)
@@ -219,75 +222,115 @@ def build_retraits_pdf(groups: List[Dict], generated_at) -> bytes:
     return bytes(pdf.output())
 
 
-def build_catalogue_pdf(categories: List[Dict], generated_at) -> bytes:
-    """Catalogue complet des objets, un bloc par catégorie (chaque objet n'apparaît qu'une fois).
+CONTACT_MAIL = "contact@larmoirecommune.fr"
+CONTACT_TEL = "06 49 50 39 25"
+LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "logo_armoire.png")
+TEAL = (13, 107, 120)
 
-    `categories` : [{"nom": str, "objets": [{"nom", "stockage", "lieu", "etat", "description", "autres_categories"}]}]
-    Les colonnes « Emplacement » et « Lieu actuel » servent au rangement physique.
+
+class _Catalogue(FPDF):
+    """Page portrait A4 : numéro en haut à droite, coordonnées de l'association en pied de page."""
+
+    def header(self):
+        self.set_font("Helvetica", "", 8)
+        self.set_text_color(40, 40, 40)
+        self.set_xy(self.w - self.r_margin - 20, 6)
+        self.cell(20, 4, str(self.page_no()), align="R")
+
+    def footer(self):
+        self.set_y(-22)
+        self.set_text_color(40, 40, 40)
+        self.set_font("Helvetica", "U", 9)
+        self.set_text_color(30, 90, 200)
+        self.cell(0, 5, CONTACT_MAIL, align="C", new_x="LMARGIN", new_y="NEXT", link=f"mailto:{CONTACT_MAIL}")
+        self.set_text_color(40, 40, 40)
+        self.set_font("Helvetica", "", 9)
+        self.cell(0, 5, CONTACT_TEL, align="C", new_x="LMARGIN", new_y="NEXT")
+        self.cell(0, 5, "Photos non contractuelles", align="C")
+
+
+def _photo(path, max_px: int = 450):
+    """Photo réduite (JPEG en mémoire) et sa taille d'origine ; None si absente ou illisible."""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with Image.open(path) as im:
+            im = im.convert("RGB")
+            im.thumbnail((max_px, max_px))
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG", quality=78)
+            buf.seek(0)
+            return buf, im.size
+    except Exception:
+        return None
+
+
+def build_catalogue_pdf(categories: List[Dict], generated_at=None) -> bytes:
+    """Catalogue visuel : une section par catégorie, grille 3 x 3 (photo + nom) par page, logo en en-tête.
+
+    `categories` : [{"nom": str, "objets": [{"nom": str, "image_path": Optional[str], ...}]}]
+    Chaque objet n'apparaît qu'une fois (la répartition par catégorie est faite par l'appelant).
     """
+    pdf = _Catalogue(orientation="P", format="A4")
+    pdf.set_auto_page_break(auto=False)
+    pdf.set_margins(10, 10, 10)
+    cols, rows = 3, 3
+    cell_w, cell_h = (pdf.w - 20) / cols, 72.0
+    top = 48.0
+    img_h, pad = 50.0, 3.0
+
+    def page_header(titre: str):
+        pdf.add_page()
+        pdf.set_font("Helvetica", "B", 26)
+        pdf.set_text_color(*TEAL)
+        pdf.set_xy(10, 20)
+        pdf.cell(pdf.w - 20, 14, _t(titre), align="C")
+        if os.path.isfile(LOGO_PATH):
+            pdf.image(LOGO_PATH, x=pdf.w - 10 - 42, y=12, w=42)
+
     total = sum(len(c["objets"]) for c in categories)
-    pdf = _Report(orientation="L", format="A4")
-    pdf.set_auto_page_break(auto=True, margin=18)
-    pdf.add_page()
-
-    pdf.set_font("Helvetica", "B", 20)
-    pdf.set_text_color(*DARK)
-    pdf.cell(0, 12, _t("L'Armoire Commune - Catalogue des objets"), new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("Helvetica", "", 11)
-    pdf.set_text_color(*GREY)
-    pdf.cell(0, 7, _t(f"{total} objet(s) - généré le {generated_at:%d/%m/%Y %H:%M}"), new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(2)
-
     if not total:
-        pdf.set_font("Helvetica", "B", 14)
-        pdf.set_text_color(*DARK)
-        pdf.cell(0, 10, _t("Aucun objet au catalogue"), new_x="LMARGIN", new_y="NEXT")
+        page_header("Catalogue")
+        pdf.set_xy(10, 60)
+        pdf.set_font("Helvetica", "", 12)
+        pdf.set_text_color(40, 40, 40)
+        pdf.cell(0, 10, _t("Aucun objet au catalogue"), align="C")
         return bytes(pdf.output())
 
-    # Sommaire : nombre d'objets par catégorie
-    pdf.set_font("Helvetica", "B", 12)
-    pdf.set_text_color(*DARK)
-    pdf.cell(0, 8, _t("Sommaire"), new_x="LMARGIN", new_y="NEXT")
-    pdf.set_text_color(40, 40, 40)
+    per_page = cols * rows
     for c in categories:
-        pdf.set_font("Helvetica", "", 10)
-        pdf.cell(100, 6, _t(c["nom"]))
-        pdf.cell(20, 6, _t(len(c["objets"])), align="R", new_x="LMARGIN", new_y="NEXT")
-
-    widths = (62, 24, 46, 28, 117)  # total 277 mm (A4 paysage, marges 10)
-    heads = ("Objet", "Emplacement", "Lieu actuel", "État", "Description / autres catégories")
-
-    def header():
-        pdf.set_font("Helvetica", "B", 10)
-        pdf.set_fill_color(*MINT)
-        pdf.set_text_color(255, 255, 255)
-        for w, h in zip(widths, heads):
-            pdf.cell(w, 8, _t(h), border=1, fill=True)
-        pdf.ln()
-
-    for c in categories:
-        pdf.add_page()
-        pdf.set_font("Helvetica", "B", 16)
-        pdf.set_text_color(*DARK)
-        pdf.cell(0, 10, _t(f"{c['nom']} ({len(c['objets'])})"), new_x="LMARGIN", new_y="NEXT")
-        header()
-        for o in c["objets"]:
-            if pdf.get_y() + 9 > pdf.h - 18:
-                pdf.add_page()
-                pdf.set_font("Helvetica", "B", 16)
-                pdf.set_text_color(*DARK)
-                pdf.cell(0, 10, _t(f"{c['nom']} (suite)"), new_x="LMARGIN", new_y="NEXT")
-                header()
-            pdf.set_text_color(40, 40, 40)
-            pdf.set_font("Helvetica", "", 9)
-            detail = o["description"]
-            if o["autres_categories"]:
-                detail = f"[{', '.join(o['autres_categories'])}] {detail}".strip()
-            cells = (o["nom"], o["stockage"], o["lieu"], o["etat"], detail)
-            for w, text in zip(widths, cells):
-                text = _t(text).replace("\n", " ")
-                while text and pdf.get_string_width(text) > w - 2:  # tronque plutôt que déborder
-                    text = text[:-1]
-                pdf.cell(w, 9, text, border=1)
-            pdf.ln()
+        objets = c["objets"]
+        for start in range(0, len(objets), per_page):
+            page_header(c["nom"])
+            chunk = objets[start:start + per_page]
+            n_rows = -(-len(chunk) // cols)
+            for r in range(n_rows):
+                for k in range(cols):
+                    idx = r * cols + k
+                    x, y = 10 + k * cell_w, top + r * cell_h
+                    pdf.set_draw_color(0, 0, 0)
+                    pdf.set_line_width(0.2)
+                    pdf.rect(x, y, cell_w, cell_h)
+                    if idx >= len(chunk):
+                        continue
+                    o = chunk[idx]
+                    photo = _photo(o.get("image_path"))
+                    box_w, box_h = cell_w - 2 * pad, img_h
+                    if photo:
+                        buf, (iw, ih) = photo
+                        ratio = min(box_w / iw, box_h / ih)
+                        w, h = iw * ratio, ih * ratio
+                        pdf.image(buf, x=x + (cell_w - w) / 2, y=y + pad + (box_h - h) / 2, w=w, h=h)
+                    else:
+                        pdf.set_font("Helvetica", "I", 8)
+                        pdf.set_text_color(*GREY)
+                        pdf.set_xy(x + pad, y + pad + box_h / 2 - 2)
+                        pdf.cell(box_w, 4, _t("Pas de photo"), align="C")
+                    pdf.set_font("Helvetica", "", 9)
+                    pdf.set_text_color(40, 40, 40)
+                    nom = _t(o["nom"])
+                    while len(nom) > 1 and pdf.get_string_width(nom) > 3 * (cell_w - 2 * pad) - 6:
+                        nom = nom[:-2] + "."
+                    pdf.set_xy(x + pad, y + pad + box_h + 3)
+                    pdf.multi_cell(cell_w - 2 * pad, 4.2, nom, align="C", max_line_height=4.2)
     return bytes(pdf.output())

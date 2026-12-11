@@ -578,6 +578,7 @@ def build_catalogue_groups(session: Session) -> List[dict]:
         nom_groupe = principal.nom if principal else CATEGORIE_AUCUNE
         groups.setdefault(nom_groupe, []).append({
             "nom": obj.nom,
+            "image_path": os.path.join(IMAGE_DIR, os.path.basename(obj.image)) if obj.image else None,
             "stockage": obj.stockage or "",
             "lieu": obj.current_lieu.nom if obj.current_lieu else "",
             "etat": _etat_objet(obj, en_cours_ids),
@@ -586,7 +587,7 @@ def build_catalogue_groups(session: Session) -> List[dict]:
         })
     ordre = sorted(groups, key=lambda n: (n == CATEGORIE_AUCUNE, n.lower()))
     return [
-        {"nom": n, "objets": sorted(groups[n], key=lambda o: (o["stockage"] == "", o["stockage"].lower(), o["nom"].lower()))}
+        {"nom": n, "objets": sorted(groups[n], key=lambda o: o["nom"].lower())}
         for n in ordre
     ]
 
@@ -596,7 +597,7 @@ def catalogue_pdf(
     session: Session = Depends(get_session),
     admin: User = Depends(get_current_admin)
 ):
-    """PDF de tous les objets de la bibliothèque, classés par catégorie puis par emplacement de stockage."""
+    """PDF de tous les objets de la bibliothèque, classés par catégorie puis par nom, en grille photo + nom."""
     from fastapi.responses import Response
     from pdf_report import build_catalogue_pdf
 
