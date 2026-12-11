@@ -33,6 +33,20 @@ def week_end(date_debut: datetime) -> datetime:
     return (date_debut + timedelta(days=6)).replace(hour=22, minute=0, second=0, microsecond=0)
 
 
+MSG_CONGE_RETRAIT = "L'équipe de l'Armoire Commune est en congé : aucun retrait n'est possible cette semaine"
+
+
+def est_en_conge(session: Session, moment: datetime) -> bool:
+    """Vrai si `moment` tombe dans une semaine de congé (jeudi 00h → mercredi 22h).
+    Sert à bloquer le jeudi de retrait d'une réservation et la validation d'un retrait."""
+    m = moment.replace(tzinfo=None) if moment.tzinfo else moment
+    for f in session.exec(select(Fermeture)).all():
+        debut = f.date_debut.replace(tzinfo=None) if f.date_debut.tzinfo else f.date_debut
+        if debut <= m <= week_end(debut):
+            return True
+    return False
+
+
 def _normalize(date_debut: datetime) -> datetime:
     """Ramène une date au jeudi de sa semaine, à minuit — clé de dédoublonnage stable."""
     thursday = _next_thursday(date_debut)

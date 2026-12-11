@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from database import get_session
 from models import Reservation, Objet, User, Lieu, Fermeture, STATUTS_BLOQUANTS, STATUTS_EN_COURS, STATUT_SUIVANT
 from auth import get_current_user, get_current_admin
-from routers.fermetures import week_end
+from routers.fermetures import week_end, est_en_conge, MSG_CONGE_RETRAIT
 import booking
 
 # TODO(temporaire) : Maison Maladière, 25 rue Balzac 21000 Dijon
@@ -170,10 +170,19 @@ def create_reservation(
                 f"Premier retrait possible : jeudi {premier:%d/%m/%Y}"
             ),
         )
+    # Congé de l'équipe : pas de retrait possible le jeudi demandé.
+    if est_en_conge(session, date_debut):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"L'équipe est en congé la semaine du jeudi {date_debut:%d/%m/%Y} : "
+                "réservation impossible pour cette date de retrait"
+            ),
+        )
     date_fin = compute_date_fin(date_debut, res_in.nb_semaines)
 
-    # Congé de l'équipe : on ne bloque plus, la réservation est prolongée gratuitement
-    # d'autant de semaines fermées qu'elle en chevauche.
+    # Congé de l'équipe pendant la durée du prêt (retrait un autre jeudi) : la réservation
+    # est prolongée gratuitement d'autant de semaines fermées qu'elle en chevauche.
     date_fin = _extend_for_fermetures(session, date_debut, date_fin)
 
     if _has_overlap(obj.reservations, date_debut, date_fin):
@@ -381,6 +390,9 @@ def avancer_reservation(
         raise HTTPException(status_code=404, detail="Réservation introuvable")
     if res.status not in STATUT_SUIVANT:
         raise HTTPException(status_code=400, detail=f"Statut '{res.status}' ne peut pas être avancé")
+
+    if res.status == "mis_a_disposition" and est_en_conge(session, booking.now_paris()):
+        raise HTTPException(status_code=400, detail=MSG_CONGE_RETRAIT)
 
     nouveau = STATUT_SUIVANT[res.status]
     res.status = nouveau

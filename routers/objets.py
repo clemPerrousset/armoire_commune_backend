@@ -16,6 +16,7 @@ from models import (
     STATUTS_BLOQUANTS, STATUT_SUIVANT
 )
 import booking
+from routers.fermetures import est_en_conge, MSG_CONGE_RETRAIT
 from auth import check_super_password, get_current_admin, get_current_user_optional, get_current_point_relais, get_current_user
 
 IMAGE_DIR = "/data/images"
@@ -300,8 +301,10 @@ def list_objets(
     check_end = check_start + timedelta(days=6)
     check_end = check_end.replace(hour=22, minute=0, second=0, microsecond=0)
 
-    # Les congés de l'équipe ne rendent plus les objets indisponibles : la
-    # réservation reste possible et est simplement prolongée (cf. reservations.py).
+    # Jeudi de retrait en congé de l'équipe : rien n'est réservable cette semaine-là.
+    # (Un congé pendant la durée du prêt prolonge la réservation, cf. reservations.py.)
+    if est_en_conge(session, check_start):
+        return []
     return [
         objet_to_read(obj, is_admin) for obj in objets
         if obj.disponibilite_globale and _is_available_for_week(obj, check_start, check_end)
@@ -613,6 +616,9 @@ def scan_objet(
         if reservation.lieu_id not in user_lieux_ids:
             raise HTTPException(status_code=403, detail="Ce lieu n'est pas assigné à ce point relais")
 
+    if ancien_statut == "mis_a_disposition" and est_en_conge(session, booking.now_paris()):
+        raise HTTPException(status_code=400, detail=MSG_CONGE_RETRAIT)
+
     nouveau_statut = STATUT_SUIVANT[ancien_statut]
     reservation.status = nouveau_statut
     session.add(reservation)
@@ -766,6 +772,9 @@ def retirer_objet(
     reservation = session.exec(statement).first()
     if not reservation:
         raise HTTPException(status_code=404, detail="Aucune réservation mis_a_disposition pour cet objet")
+
+    if est_en_conge(session, booking.now_paris()):
+        raise HTTPException(status_code=400, detail=MSG_CONGE_RETRAIT)
 
     reservation.status = "retire"
     session.add(reservation)
