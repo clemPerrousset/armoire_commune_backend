@@ -66,6 +66,30 @@ def test_prolongation_pendant_le_pret_ne_debite_aucun_credit(session):
     assert _credits(uh) == avant - 4
 
 
+def test_remise_en_conge_repousse_en_cascade_sans_credit(session):
+    """Fin du prêt le mercredi, mais la remise se fait le jeudi suivant : si cette semaine est
+    fermée, le prêt est repoussé d'une semaine, et ainsi de suite, gratuitement."""
+    _, _, lieu, objet = _create_base_data(session)
+    uh, ah = _login("user@test.com", "user"), _login("admin@test.com", "admin")
+    avant = _credits(uh)
+    client.put("/admin/fermetures", json={"semaines": ["2030-01-10T00:00:00", "2030-01-17T00:00:00"]}, headers=ah)
+
+    r = client.post("/reservations", json=_body(objet, lieu), headers=uh)  # retrait 03/01, retour prévu 09/01
+    assert r.status_code == 200
+    assert r.json()["date_fin"] == "2030-01-23T22:00:00"  # +2 semaines (10/01 et 17/01)
+    assert _credits(uh) == avant - 1
+
+
+def test_conge_ajoute_apres_reservation_repousse_aussi_la_remise(session):
+    _, _, lieu, objet = _create_base_data(session)
+    uh, ah = _login("user@test.com", "user"), _login("admin@test.com", "admin")
+    avant = _credits(uh)
+    client.post("/reservations", json=_body(objet, lieu), headers=uh)  # fin 09/01
+    client.put("/admin/fermetures", json={"semaines": ["2030-01-10T00:00:00", "2030-01-17T00:00:00"]}, headers=ah)
+    assert client.get("/reservations/me", headers=uh).json()[0]["date_fin"] == "2030-01-23T22:00:00"
+    assert _credits(uh) == avant - 1
+
+
 def test_retrait_bloque_pendant_le_conge(session, monkeypatch):
     _, _, lieu, objet = _create_base_data(session)
     uh, ah = _login("user@test.com", "user"), _login("admin@test.com", "admin")

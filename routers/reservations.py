@@ -103,14 +103,16 @@ def _overlaps_fermeture(session: Session, date_debut: datetime, date_fin: dateti
 
 
 def _extend_for_fermetures(session: Session, date_debut: datetime, date_fin: datetime) -> datetime:
-    """Prolonge date_fin d'une semaine par semaine de congé chevauchée (recalculé jusqu'à stabilité,
-    car la prolongation peut elle-même atteindre une nouvelle semaine fermée)."""
+    """Prolonge date_fin d'une semaine par semaine de congé chevauchée, y compris la semaine de
+    remise (le jeudi qui suit date_fin : l'objet ne peut pas être rendu pendant un congé).
+    Recalculé jusqu'à stabilité, car la prolongation peut atteindre une nouvelle semaine fermée."""
     fermetures = [_naive(f.date_debut) for f in session.exec(select(Fermeture)).all()]
     base_fin = date_fin
     n = 0
     while True:
         fin = base_fin + timedelta(days=7 * n)
-        new_n = sum(1 for d in fermetures if d < fin and week_end(d) > date_debut)
+        remise = fin + timedelta(hours=2)  # mercredi 22h → jeudi 00h
+        new_n = sum(1 for d in fermetures if d <= remise and week_end(d) > date_debut)
         if new_n == n:
             return fin
         n = new_n

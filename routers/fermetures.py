@@ -106,11 +106,29 @@ def _shift_ongoing_reservations(session: Session, newly_closed_dates: Set[dateti
         select(Reservation).where(Reservation.status.in_(STATUTS_EN_COURS))
     ).all()
 
+    all_closed = {
+        f.date_debut.replace(tzinfo=None) if f.date_debut.tzinfo else f.date_debut
+        for f in session.exec(select(Fermeture)).all()
+    }
+
     for res in reservations:
-        overlapping = sum(
-            1 for d in newly_closed_dates
-            if res.date_debut < week_end(d) and res.date_fin > d
-        )
+        # Semaines à ajouter : celles nouvellement fermées qui touchent le prêt ou sa semaine de
+        # remise (jeudi suivant la fin), puis en cascade toute semaine fermée atteinte par la prolongation.
+        date_debut = res.date_debut
+        base_fin = res.date_fin
+        counted: Set[datetime] = set()
+        while True:
+            fin = base_fin + timedelta(days=7 * len(counted))
+            remise = fin + timedelta(hours=2)
+            added = {
+                d for d in all_closed - counted
+                if d <= remise and week_end(d) > date_debut
+                and (d in newly_closed_dates or d > base_fin + timedelta(hours=2))
+            }
+            if not added:
+                break
+            counted |= added
+        overlapping = len(counted)
         if overlapping:
             res.date_fin = res.date_fin + timedelta(days=7 * overlapping)
             session.add(res)
