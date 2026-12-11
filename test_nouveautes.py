@@ -379,6 +379,7 @@ def test_mot_de_passe_aleatoire_et_mail_de_bienvenue():
     msg = _script().welcome_message("contact@larmoirecommune.fr", "L'Armoire Commune", info, "Abc23xyz")
     body = msg.get_content()
     assert msg["To"] == "quentin.lepere@sfr.fr" and "Abc23xyz" in body and "quentin.lepere@sfr.fr" in body
+    assert "retrouvez l'application ici ! https://www.larmoirecommune.fr/fr/app" in body
 
 
 def test_super_delete(session, monkeypatch):

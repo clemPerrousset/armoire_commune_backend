@@ -177,6 +177,8 @@ def welcome_message(sender, sender_name, info, password):
         "",
         "L'application vous demandera de choisir votre propre mot de passe dès la première connexion.",
         "",
+        "retrouvez l'application ici ! https://www.larmoirecommune.fr/fr/app",
+        "",
         "À bientôt,",
         "L'équipe de L'Armoire Commune",
     ]
