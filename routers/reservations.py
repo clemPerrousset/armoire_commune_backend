@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 from database import get_session
 from models import Reservation, Objet, User, Lieu, Fermeture, STATUTS_BLOQUANTS, STATUTS_EN_COURS, STATUT_SUIVANT
-from auth import get_current_user, get_current_admin
+from auth import get_current_user, get_current_admin, get_current_point_relais
 from routers.fermetures import week_end, est_en_conge, MSG_CONGE_RETRAIT
 import booking
 
@@ -292,6 +292,22 @@ def list_all_reservations(
 ):
     # Les réservations archivées n'apparaissent plus dans la gestion (voir /admin/reservations/archivees)
     query = select(Reservation).where(Reservation.archivee == False)  # noqa: E712
+    if status:
+        query = query.where(Reservation.status == status)
+    return session.exec(query).all()
+
+
+@router.get("/point-relais/reservations", response_model=List[AdminReservationRead])
+def list_reservations_for_point_relais(
+    status: Optional[str] = Query(None, description="Filtrer par statut (mêmes valeurs que /admin/reservations)"),
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_point_relais),
+):
+    """Réservations (non archivées) à retirer ou rendre dans les lieux du compte. Liste vide sans lieu."""
+    lieu_ids = {lieu.id for lieu in current_user.lieux}
+    if not lieu_ids:
+        return []
+    query = select(Reservation).where(Reservation.archivee == False, Reservation.lieu_id.in_(lieu_ids))  # noqa: E712
     if status:
         query = query.where(Reservation.status == status)
     return session.exec(query).all()
