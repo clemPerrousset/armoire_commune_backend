@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from PIL import Image
 from database import get_session
 from models import (
-    Tag, Lieu, Consommable, User, Association, Objet, Reservation,
+    Tag, Lieu, Consommable, User, Association, Objet, Reservation, Evenement,
     UserLieuLink, ObjetTagLink, ObjetConsommableLink, STATUTS_BLOQUANTS,
 )
 from auth import get_current_admin
@@ -107,6 +107,9 @@ def delete_lieu(lieu_id: int, session: Session = Depends(get_session), admin: Us
     for obj in session.exec(select(Objet).where(Objet.current_lieu_id == lieu_id)).all():
         obj.current_lieu_id = None
         session.add(obj)
+    for ev in session.exec(select(Evenement).where(Evenement.lieu_id == lieu_id)).all():
+        ev.lieu_id = None
+        session.add(ev)
     for link in session.exec(select(UserLieuLink).where(UserLieuLink.lieu_id == lieu_id)).all():
         session.delete(link)
     session.delete(lieu)

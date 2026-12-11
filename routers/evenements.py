@@ -12,7 +12,7 @@ import booking
 from auth import get_current_admin, get_current_user, get_current_user_optional
 from database import get_session
 from models import (
-    Evenement, EvenementInscription, User,
+    Evenement, EvenementInscription, Lieu, User,
     INSCRIPTION_INSCRIT, INSCRIPTION_A_VERIFIER, INSCRIPTION_TRAITEE,
 )
 
@@ -28,6 +28,7 @@ class EvenementIn(BaseModel):
     date_debut: datetime
     date_fin: Optional[datetime] = None
     url_yapla: Optional[str] = None
+    lieu_id: Optional[int] = None
 
 
 class EvenementUpdate(BaseModel):
@@ -37,6 +38,7 @@ class EvenementUpdate(BaseModel):
     date_debut: Optional[datetime] = None
     date_fin: Optional[datetime] = None
     url_yapla: Optional[str] = None
+    lieu_id: Optional[int] = None  # null explicite = retire le lieu ; absent = inchangé
 
 
 class EvenementRead(BaseModel):
@@ -48,6 +50,7 @@ class EvenementRead(BaseModel):
     date_fin: Optional[datetime] = None
     image: Optional[str] = None
     url_yapla: Optional[str] = None
+    lieu_id: Optional[int] = None
     inscrit: bool = False  # l'utilisateur connecté a déclaré son inscription
 
 
@@ -73,7 +76,13 @@ def _read(ev: Evenement, inscrit: bool = False) -> EvenementRead:
     return EvenementRead(
         id=ev.id, titre=ev.titre, description=ev.description, adresse=ev.adresse,
         date_debut=ev.date_debut, date_fin=ev.date_fin, image=ev.image, url_yapla=ev.url_yapla, inscrit=inscrit,
+        lieu_id=ev.lieu_id,
     )
+
+
+def _check_lieu(session: Session, lieu_id: Optional[int]) -> None:
+    if lieu_id is not None and session.get(Lieu, lieu_id) is None:
+        raise HTTPException(status_code=404, detail="Lieu introuvable")
 
 
 def _inscrit_ids(session: Session, user: Optional[User]) -> set:
@@ -184,9 +193,10 @@ def create_evenement(
 ):
     if not body.titre.strip():
         raise HTTPException(status_code=400, detail="Titre obligatoire")
+    _check_lieu(session, body.lieu_id)
     ev = Evenement(
         titre=body.titre.strip(), description=body.description, adresse=body.adresse,
-        date_debut=_naive(body.date_debut), url_yapla=body.url_yapla,
+        date_debut=_naive(body.date_debut), url_yapla=body.url_yapla, lieu_id=body.lieu_id,
         date_fin=_naive(body.date_fin) if body.date_fin else None,
     )
     if ev.date_fin and ev.date_fin <= ev.date_debut:
@@ -205,7 +215,9 @@ def update_evenement(
     ev = session.get(Evenement, evenement_id)
     if not ev:
         raise HTTPException(status_code=404, detail="Événement introuvable")
-    for key, value in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    _check_lieu(session, changes.get("lieu_id"))
+    for key, value in changes.items():
         if key == "titre" and (value is None or not value.strip()):
             continue
         if key == "date_debut" and value is None:

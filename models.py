@@ -178,6 +178,8 @@ class Evenement(SQLModel, table=True):
     date_fin: Optional[datetime] = None  # heure de fin (même jour en général), optionnelle
     image: Optional[str] = None
     url_yapla: Optional[str] = None
+    # Lieu (point relais) où se tient l'événement ; vide quand il a lieu à une autre adresse.
+    lieu_id: Optional[int] = Field(default=None, foreign_key="lieu.id", ondelete="SET NULL")
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 
